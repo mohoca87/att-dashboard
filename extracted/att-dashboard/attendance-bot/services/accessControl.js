@@ -66,7 +66,7 @@ function sanitizeUser(user) {
   return {
     username: user.username,
     displayName: user.displayName || user.username,
-    role: 'tl',
+    role: user.role || 'TL',
     assignedTl: user.assignedTl || '',
     assignedLob: user.assignedLob || '',
     permissions: {
@@ -126,6 +126,7 @@ function buildHashedUsersBundle(users = []) {
     return {
       username: String(u.username || '').trim(),
       displayName: String(u.displayName || u.username || '').trim(),
+      role: String(u.role || 'TL').trim(),
       passwordHash,
       assignedTl: String(u.assignedTl || '').trim(),
       assignedLob: String(u.assignedLob || '').trim(),

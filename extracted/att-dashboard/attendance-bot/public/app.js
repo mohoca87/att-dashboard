@@ -1,6 +1,8 @@
 const state = {
   currentUser: null,
   uploadId: null,
+  rosterEmails: {},
+  approvals: {},
   fileName: '',
   reportDate: '',
   records: [],
@@ -701,6 +703,10 @@ function renderSpotlight(finding) {
       <div class="field-value" style="font-size:12px;">${escapeHtml(finding.action)}</div>
     </div>
     <div class="card-actions-row" style="margin-top:0;">
+      <button type="button" class="btn secondary small spotlight-approve-btn" data-id="${finding.id}" style="color:var(--green);">✓ Approve</button>
+      <button type="button" class="btn secondary small spotlight-reject-btn" data-id="${finding.id}" style="color:var(--red);">✕ Not Approve</button>
+    </div>
+    <div class="card-actions-row" style="margin-top:6px;">
       <button type="button" class="btn secondary small copy-btn" data-id="${finding.id}">📋 Copy</button>
       <button type="button" class="btn primary small teams-card-btn" data-id="${finding.id}">💬 Teams</button>
     </div>`;
@@ -756,6 +762,8 @@ function renderFindingsTable(findings) {
         <td><strong>${escapeHtml(f.diffDisplay || '—')}</strong></td>
         <td><span class="badge bg-${appColor}">${escapeHtml(f.approvalStatus)}</span></td>
         <td style="white-space:nowrap;">
+          <button type="button" class="btn ghost small row-approve-btn" data-id="${f.id}" title="Approve" style="color:var(--green);">✓</button>
+          <button type="button" class="btn ghost small row-reject-btn" data-id="${f.id}" title="Not Approve" style="color:var(--red);">✕</button>
           <button type="button" class="btn ghost small copy-btn" data-id="${f.id}" title="Copy">📋</button>
           <button type="button" class="btn ghost small teams-card-btn" data-id="${f.id}" title="Send to Teams">💬</button>
           <button type="button" class="btn ghost small card-dismiss-btn" data-id="${f.id}" title="Dismiss">×</button>
@@ -928,10 +936,67 @@ async function analyzeWorkbook() {
       })
     });
     state.analysis = data.analysis;
+    applyApprovalsToAnalysis();
     renderSummary();
     renderCategoryFilters();
     if (['approved', 'pending', 'all'].includes(state.activeTab)) renderCards();
   } catch (error) { setUploadStatus(error.message); }
+}
+
+function findingKey(f) {
+  return `${f.sheet}::${f.row}::${f.category}`;
+}
+
+async function loadApprovals() {
+  try {
+    const res = await fetch('/api/findings/approvals');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.approvals && typeof data.approvals === 'object') {
+        state.approvals = data.approvals;
+      }
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function applyApprovalsToAnalysis() {
+  if (!state.analysis?.findings) return;
+  for (const f of state.analysis.findings) {
+    const ov = state.approvals[findingKey(f)];
+    if (ov) {
+      f.approved = Boolean(ov.approved);
+      f.approvalStatus = ov.approvalStatus || (ov.approved ? 'Yes' : 'No');
+      f.requiresApproval = true;
+    }
+  }
+  state.analysis.approvedExceptions = state.analysis.findings.filter(f => f.requiresApproval && f.approved);
+  state.analysis.pendingReview = state.analysis.findings.filter(f => f.requiresApproval && !f.approved);
+  if (state.analysis.summary?.counts) {
+    state.analysis.summary.counts.approvedExceptions = state.analysis.approvedExceptions.length;
+    state.analysis.summary.counts.pendingReview = state.analysis.pendingReview.length;
+  }
+}
+
+async function submitApprovals(findingsList, approved) {
+  const keys = (findingsList || []).map(findingKey);
+  if (!keys.length) return;
+  const actor = state.currentUser ? `${state.currentUser.displayName} (${state.currentUser.role || 'TL'})` : 'Admin (WFM)';
+  try {
+    const res = await apiFetch('/api/findings/approval', {
+      method: 'POST',
+      body: JSON.stringify({ keys, approved, by: actor })
+    });
+    if (res.approvals) state.approvals = res.approvals;
+  } catch (e) {
+    for (const k of keys) {
+      state.approvals[k] = { approved, approvalStatus: approved ? 'Yes' : 'No', by: actor };
+    }
+  }
+  applyApprovalsToAnalysis();
+  renderSummary();
+  renderCards();
+  if (findingsList.length === 1) renderSpotlight(findingsList[0]);
+  logActivity(`${approved ? 'Approved' : 'Marked Not Approved'} ${keys.length} finding(s) by ${actor}`);
 }
 
 async function exportReport(format) {
@@ -1186,6 +1251,16 @@ function initEvents() {
     renderCards();
   });
 
+  $('#bulk-approve-btn')?.addEventListener('click', () => {
+    const items = Array.from(state.selectedRowIds).map(id => state.cardIndex.get(id)).filter(Boolean);
+    if (items.length) submitApprovals(items, true);
+  });
+
+  $('#bulk-reject-btn')?.addEventListener('click', () => {
+    const items = Array.from(state.selectedRowIds).map(id => state.cardIndex.get(id)).filter(Boolean);
+    if (items.length) submitApprovals(items, false);
+  });
+
   $('#bulk-copy-btn')?.addEventListener('click', async () => {
     const items = Array.from(state.selectedRowIds).map(id => state.cardIndex.get(id)).filter(Boolean);
     if (!items.length) return;
@@ -1337,6 +1412,20 @@ function initEvents() {
   document.addEventListener('click', async (event) => {
     const dismissBtn = event.target.closest('.card-dismiss-btn');
     if (dismissBtn) { dismissCard(dismissBtn.dataset.id); return; }
+
+    const appBtn = event.target.closest('.row-approve-btn, .spotlight-approve-btn');
+    if (appBtn) {
+      const f = state.cardIndex.get(appBtn.dataset.id);
+      if (f) submitApprovals([f], true);
+      return;
+    }
+
+    const rejBtn = event.target.closest('.row-reject-btn, .spotlight-reject-btn');
+    if (rejBtn) {
+      const f = state.cardIndex.get(rejBtn.dataset.id);
+      if (f) submitApprovals([f], false);
+      return;
+    }
 
     if (event.target.classList.contains('copy-btn')) {
       const id = event.target.dataset.id;
@@ -1492,34 +1581,62 @@ function readTeamsModalInputs() {
   });
 }
 
-function openDirectSendModal(prefillMessage, preselectTl = '') {
-  const box = $('#teams-recipient-checkboxes');
-  if (box) {
-    const items = [];
-    for (const m of teamsConfig.managers) {
-      items.push({ label: `Manager: ${m.name}`, target: m.target, type: 'manager', checked: false });
-    }
-    for (const [tl, target] of Object.entries(teamsConfig.tlDirectory)) {
-      if (target) {
-        items.push({
-          label: `TL: ${tl}`,
-          target,
-          type: 'tl',
-          checked: Boolean(preselectTl && tl === preselectTl)
-        });
-      }
-    }
-    if (!items.length) {
-      box.innerHTML = '<div class="muted" style="font-size:12px;">No saved Managers or TLs yet. Add them in 💬 Teams: Setup or enter a target below.</div>';
-    } else {
-      box.innerHTML = items.map((item) => `
-        <label class="lob-item" style="justify-content:flex-start;">
-          <input type="checkbox" class="teams-recipient-cb" data-type="${item.type}" value="${escapeHtml(item.target)}" ${item.checked ? 'checked' : ''} />
-          <span>${escapeHtml(item.label)}</span>
-        </label>`).join('');
-    }
+function getUserSavedEmailsKey() {
+  const role = state.currentUser ? (state.currentUser.role || 'TL') : 'Admin';
+  return `sei-user-emails-${role.toLowerCase()}`;
+}
+
+function loadUserSavedEmails() {
+  try {
+    const list = JSON.parse(localStorage.getItem(getUserSavedEmailsKey()) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+}
+
+function renderUserSavedEmailChips() {
+  const container = $('#teams-user-saved-emails');
+  if (!container) return;
+  const emails = loadUserSavedEmails();
+  if (!emails.length) {
+    container.innerHTML = '<span class="muted" style="font-size:11px;">No saved emails yet. Type an email above and click + Save Email.</span>';
+    return;
   }
-  if ($('#teams-recipient-custom')) $('#teams-recipient-custom').value = '';
+  container.innerHTML = emails.map(email => `
+    <button type="button" class="chip prompt-chip user-saved-email-chip" data-email="${escapeHtml(email)}">${escapeHtml(email)}</button>`).join('');
+  container.querySelectorAll('.user-saved-email-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const inp = $('#teams-recipient-custom');
+      if (!inp) return;
+      const cur = inp.value.trim();
+      const email = btn.dataset.email;
+      if (!cur) inp.value = email;
+      else if (!cur.split(',').map(s => s.trim().toLowerCase()).includes(email.toLowerCase())) {
+        inp.value = `${cur}, ${email}`;
+      }
+    });
+  });
+}
+
+function openDirectSendModal(prefillMessage, preselectTl = '') {
+  const isTlRole = state.currentUser && String(state.currentUser.role || 'TL').toUpperCase() === 'TL';
+  if ($('#teams-send-title')) {
+    $('#teams-send-title').textContent = isTlRole
+      ? 'Send Message to Workforce Team'
+      : 'Send Message to Team Leader';
+  }
+  if ($('#teams-send-direction-label')) {
+    $('#teams-send-direction-label').textContent = isTlRole
+      ? 'Workforce Team Email(s) — From TL to Workforce'
+      : 'Team Leader Email(s) — From Workforce to TL';
+  }
+
+  const inp = $('#teams-recipient-custom');
+  if (inp) {
+    const mapped = preselectTl && teamsConfig.tlDirectory[preselectTl];
+    inp.value = mapped && !/^https?:\/\//i.test(mapped) ? mapped : '';
+  }
+  renderUserSavedEmailChips();
+
   if ($('#teams-direct-message')) $('#teams-direct-message').value = prefillMessage || '';
   if ($('#teams-send-feedback')) $('#teams-send-feedback').textContent = '';
   $('#teams-send-modal')?.classList.remove('hidden');
@@ -1601,10 +1718,16 @@ function initTeamsEvents() {
     setTimeout(() => { $('#copy-status').textContent = ''; }, 3000);
   });
 
-  $('#teams-select-all-mgrs')?.addEventListener('click', () => {
-    document.querySelectorAll('.teams-recipient-cb[data-type="manager"]').forEach((cb) => {
-      cb.checked = true;
-    });
+  $('#teams-save-user-email-btn')?.addEventListener('click', () => {
+    const raw = $('#teams-recipient-custom')?.value.trim() || '';
+    const email = raw.split(',')[0].trim();
+    if (!email || !email.includes('@')) return;
+    const saved = loadUserSavedEmails();
+    if (!saved.some(e => e.toLowerCase() === email.toLowerCase())) {
+      saved.push(email);
+      localStorage.setItem(getUserSavedEmailsKey(), JSON.stringify(saved));
+      renderUserSavedEmailChips();
+    }
   });
 
   $('#teams-send-manager-btn')?.addEventListener('click', () => {
@@ -1619,22 +1742,15 @@ function initTeamsEvents() {
   });
 
   $('#teams-send-confirm')?.addEventListener('click', async () => {
-    const checkedTargets = Array.from(document.querySelectorAll('.teams-recipient-cb:checked')).map((cb) => cb.value.trim());
-    const customTarget = $('#teams-recipient-custom')?.value.trim() || '';
-    if (customTarget) checkedTargets.push(customTarget);
-
-    const targets = [...new Set(checkedTargets.filter(Boolean))];
+    const raw = $('#teams-recipient-custom')?.value.trim() || '';
+    const targets = [...new Set(raw.split(',').map(s => s.trim()).filter(Boolean))];
     const message = $('#teams-direct-message')?.value.trim() || '';
     const feedback = $('#teams-send-feedback');
 
     if (!message) { if (feedback) feedback.textContent = 'Message cannot be empty.'; return; }
     if (!targets.length) {
-      if (teamsConfig.mode === 'webhook' && teamsConfig.webhookUrl) {
-        targets.push(teamsConfig.webhookUrl);
-      } else {
-        if (feedback) feedback.textContent = 'Please select at least one Manager/TL or enter an email/webhook URL.';
-        return;
-      }
+      if (feedback) feedback.textContent = 'Please enter at least one email address.';
+      return;
     }
 
     if (feedback) feedback.textContent = `Sending to ${targets.length} recipient(s)...`;
@@ -1875,18 +1991,23 @@ function applyUserPermissions(user) {
     $('#nav-access-btn')?.classList.remove('hidden');
     $('#nav-integrations-btn')?.classList.remove('hidden');
     $('#warnings-bell-btn')?.classList.remove('hidden');
+    $('#section-breakdown')?.classList.remove('hidden');
     $('#tl-logout-btn')?.classList.add('hidden');
     return;
   }
 
   const p = user.permissions || {};
+  const roleLabel = user.role || 'TL';
   if ($('#sidebar-avatar')) $('#sidebar-avatar').textContent = (user.displayName || user.username).slice(0, 2).toUpperCase();
-  if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = `${user.displayName || user.username} (TL)`;
+  if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = `${user.displayName || user.username} (${roleLabel})`;
   $('#nav-access-btn')?.classList.add('hidden');
   $('#nav-integrations-btn')?.classList.add('hidden');
   $('#warnings-panel')?.classList.add('hidden');
   $('#warnings-bell-btn')?.classList.add('hidden');
   $('#tl-logout-btn')?.classList.remove('hidden');
+
+  // Hide By LOB / By Team Leader breakdown unless user has unrestricted multi-LOB/TL access
+  $('#section-breakdown')?.classList.toggle('hidden', !p.viewAllTls);
 
   $('#section-kpis')?.classList.toggle('hidden', p.viewOverview === false);
   $('#section-analytics')?.classList.toggle('hidden', p.viewOverview === false);
@@ -2000,6 +2121,7 @@ function initAccessControlEvents() {
     const username = $('#acc-username')?.value.trim();
     const password = $('#acc-password')?.value;
     const displayName = $('#acc-display')?.value.trim() || username;
+    const role = $('#acc-role')?.value || 'TL';
     const assignedTl = $('#acc-tl')?.value.trim() || '';
     const assignedLob = $('#acc-lob')?.value.trim() || '';
     const statusEl = $('#acc-status');
@@ -2023,6 +2145,7 @@ function initAccessControlEvents() {
     const userRecord = {
       username,
       displayName,
+      role,
       assignedTl,
       assignedLob,
       active: existing ? existing.active !== false : true,
@@ -2056,6 +2179,7 @@ function initAccessControlEvents() {
       if ($('#acc-username')) $('#acc-username').value = u.username || '';
       if ($('#acc-password')) $('#acc-password').value = '';
       if ($('#acc-display')) $('#acc-display').value = u.displayName || '';
+      if ($('#acc-role')) $('#acc-role').value = u.role || 'TL';
       if ($('#acc-tl')) $('#acc-tl').value = u.assignedTl || '';
       if ($('#acc-lob')) $('#acc-lob').value = u.assignedLob || '';
       const p = u.permissions || {};
@@ -2384,11 +2508,41 @@ function initSharePointEvents() {
 
 /* ---------- Feedback Centre & Integrations Views ---------- */
 const FEEDBACK_TEMPLATES = {
-  late_in: `Hi {agent_name},\n\nOur records show a {issue} variance of {minutes} for {lob}.\nPlease confirm the reason for the late arrival and ensure approval is logged with your Team Leader ({tl}).\n\nThanks,\nWFM Team`,
-  early_out: `Hi {agent_name},\n\nWe noticed an {issue} of {minutes} on your recent shift ({lob}).\nPlease confirm with {tl} whether this early departure was pre-approved.\n\nThanks,\nWFM Team`,
-  overtime: `Hi {agent_name},\n\nThank you for covering extra time ({minutes} {issue}) in {lob}.\nPlease ensure your overtime justification is documented with {tl}.\n\nThanks,\nWFM Team`,
-  outage: `Hi {agent_name},\n\nWe recorded {issue} ({minutes}) on your shift in {lob}.\nPlease confirm if this outage was ticketed and approved by {tl}.\n\nThanks,\nWFM Team`
+  late_in: `Hi {agent_name},\n\nOur records show a {issue} variance of {minutes} for {lob}.\nPlease confirm the reason for the late arrival and ensure approval is logged with your Team Leader ({tl}).\n\nThanks,\n{signature}`,
+  early_out: `Hi {agent_name},\n\nWe noticed an {issue} of {minutes} on your recent shift ({lob}).\nPlease confirm with {tl} whether this early departure was pre-approved.\n\nThanks,\n{signature}`,
+  overtime: `Hi {agent_name},\n\nThank you for covering extra time ({minutes} {issue}) in {lob}.\nPlease ensure your overtime justification is documented with {tl}.\n\nThanks,\n{signature}`,
+  outage: `Hi {agent_name},\n\nWe recorded {issue} ({minutes}) on your shift in {lob}.\nPlease confirm if this outage was ticketed and approved by {tl}.\n\nThanks,\n{signature}`
 };
+
+function getUserSignature() {
+  if (state.currentUser) {
+    const name = state.currentUser.displayName || state.currentUser.username;
+    const role = state.currentUser.role || 'TL';
+    return `${name}\n${role}`;
+  }
+  return 'Admin\nWFM Team';
+}
+
+function getAgentEmail(agentName) {
+  const key = String(agentName || '').trim().toLowerCase();
+  if (!key) return '';
+  if (state.rosterEmails[key]) return state.rosterEmails[key];
+  const foundKey = Object.keys(state.rosterEmails).find(k => k.includes(key) || key.includes(k));
+  return foundKey ? state.rosterEmails[foundKey] : '';
+}
+
+async function loadRosterEmails() {
+  try {
+    const res = await fetch('/api/sharepoint/roster');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.roster && typeof data.roster === 'object') {
+        state.rosterEmails = data.roster;
+        if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${Object.keys(state.rosterEmails).length} emails`;
+      }
+    }
+  } catch (e) { /* ignore */ }
+}
 
 const feedbackState = {
   selectedAgent: null,
@@ -2470,13 +2624,14 @@ function renderFeedbackRecipients() {
     const active = feedbackState.selectedAgent?.agentName === a.agentName ? 'active' : '';
     const checked = feedbackState.selectedAgents.has(a.agentName) ? 'checked' : '';
     const initials = a.agentName.split(/\s+/).map(p => p[0] || '').join('').slice(0, 2).toUpperCase();
+    const email = getAgentEmail(a.agentName);
     return `
       <div class="fc-recipient-item ${active}" data-agent="${escapeHtml(a.agentName)}">
         <input type="checkbox" class="fc-rec-cb" data-agent="${escapeHtml(a.agentName)}" ${checked} />
         <div class="fc-avatar">${escapeHtml(initials || 'AG')}</div>
         <div style="min-width:0;flex:1;">
           <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(a.agentName)}</div>
-          <div class="muted" style="font-size:11px;">${escapeHtml(a.lob)}</div>
+          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(a.lob)}${email ? ` • ${escapeHtml(email)}` : ''}</div>
         </div>
         <span class="badge bg-gray">${a.items.length}</span>
       </div>`;
@@ -2500,15 +2655,16 @@ function renderFeedbackRecipients() {
   });
 }
 
-function interpolateFeedbackText(rawText) {
-  const agent = feedbackState.selectedAgent;
+function interpolateFeedbackText(rawText, agentOverride = null) {
+  const agent = agentOverride || feedbackState.selectedAgent;
   const first = agent?.items?.[0] || {};
   const vars = {
     agent_name: agent?.agentName || 'Agent',
     issue: first.issue || 'Attendance Exception',
     minutes: first.diffDisplay || '0 min',
     lob: agent?.lob || 'LOB',
-    tl: agent?.tl || 'Team Leader'
+    tl: agent?.tl || 'Team Leader',
+    signature: getUserSignature()
   };
   return String(rawText || '').replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? '');
 }
@@ -2584,6 +2740,27 @@ function renderFeedbackView() {
 
 function initFeedbackCentre() {
   loadFeedbackHistory();
+  $('#fc-sync-roster-btn')?.addEventListener('click', async () => {
+    const statusEl = $('#fc-send-status');
+    if (statusEl) statusEl.textContent = 'Syncing Samsung Agents Roster from SharePoint...';
+    try {
+      const res = await apiFetch('/api/sharepoint/roster', {
+        method: 'POST',
+        body: JSON.stringify({
+          siteUrl: spState.config?.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME',
+          listName: 'Samsung Agents Roster',
+          graphToken: spState.config?.graphToken || teamsConfig.graphToken || ''
+        })
+      });
+      state.rosterEmails = res.roster || {};
+      if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${res.count || 0} emails`;
+      renderFeedbackRecipients();
+      if (statusEl) statusEl.textContent = `✓ Synced ${res.count || 0} agent emails from SharePoint Roster.`;
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `✕ ${err.message}`;
+    }
+  });
+
   $('#fc-lob-filter')?.addEventListener('change', renderFeedbackRecipients);
   $('#fc-recipient-search')?.addEventListener('input', renderFeedbackRecipients);
 
@@ -2667,39 +2844,57 @@ function initFeedbackCentre() {
 
   $('#fc-send-btn')?.addEventListener('click', async () => {
     const raw = $('#fc-message-body')?.value || '';
-    const rendered = interpolateFeedbackText(raw);
     const statusEl = $('#fc-send-status');
-    if (!rendered.trim()) {
+    if (!raw.trim()) {
       if (statusEl) statusEl.textContent = 'Message cannot be empty.';
       return;
     }
 
-    const targets = feedbackState.selectedAgents.size
+    const allAgents = getFeedbackAgents();
+    const targetNames = feedbackState.selectedAgents.size
       ? Array.from(feedbackState.selectedAgents)
       : (feedbackState.selectedAgent ? [feedbackState.selectedAgent.agentName] : []);
 
-    if (!targets.length) {
+    if (!targetNames.length) {
       if (statusEl) statusEl.textContent = 'Select at least one recipient.';
       return;
     }
 
+    const targetAgents = targetNames.map(n => allAgents.find(a => a.agentName === n) || { agentName: n, lob: '', tl: '', items: [] });
+
     if (feedbackState.channel === 'copy') {
-      await copyText(rendered);
-      if (statusEl) statusEl.textContent = '✓ Copied feedback message to clipboard.';
+      const combined = targetAgents.map(a => interpolateFeedbackText(raw, a)).join('\n\n---\n\n');
+      await copyText(combined);
+      if (statusEl) statusEl.textContent = `✓ Copied feedback for ${targetAgents.length} agent(s).`;
+    } else if (feedbackState.channel === 'outlook') {
+      const first = targetAgents[0];
+      const emails = targetAgents.map(a => getAgentEmail(a.agentName)).filter(Boolean).join(',');
+      const msg = interpolateFeedbackText(raw, first);
+      const outlookUrl = `https://outlook.office.com/mail/deeplink/compose?to=${encodeURIComponent(emails)}&subject=${encodeURIComponent(`Attendance Feedback - ${first.agentName}`)}&body=${encodeURIComponent(msg)}`;
+      window.open(outlookUrl, '_blank', 'noopener');
+      if (statusEl) statusEl.textContent = emails ? `✓ Opened Outlook Web for ${emails}` : '✓ Opened Outlook Web (no roster email matched; enter To address).';
     } else if (feedbackState.channel === 'email') {
-      window.location.href = `mailto:?subject=${encodeURIComponent('Attendance Feedback')}&body=${encodeURIComponent(rendered)}`;
-      if (statusEl) statusEl.textContent = '✓ Opened default email client.';
+      const first = targetAgents[0];
+      const emails = targetAgents.map(a => getAgentEmail(a.agentName)).filter(Boolean).join(',');
+      const msg = interpolateFeedbackText(raw, first);
+      window.location.href = `mailto:${encodeURIComponent(emails)}?subject=${encodeURIComponent(`Attendance Feedback - ${first.agentName}`)}&body=${encodeURIComponent(msg)}`;
+      if (statusEl) statusEl.textContent = emails ? `✓ Opened Mail App for ${emails}` : '✓ Opened Mail App.';
     } else {
-      const tlName = feedbackState.selectedAgent?.tl || '';
-      openDirectSendModal(rendered, tlName);
-      if (statusEl) statusEl.textContent = '✓ Opened Teams Send dialog.';
+      const first = targetAgents[0];
+      const emails = targetAgents.map(a => getAgentEmail(a.agentName)).filter(Boolean);
+      const msg = interpolateFeedbackText(raw, first);
+      openDirectSendModal(msg, first.tl || '');
+      if (emails.length && $('#teams-recipient-custom')) {
+        $('#teams-recipient-custom').value = emails.join(', ');
+      }
+      if (statusEl) statusEl.textContent = '✓ Opened Teams Send dialog with agent email(s).';
     }
 
     const nowLabel = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-    for (const agentName of targets) {
+    for (const agent of targetAgents) {
       feedbackState.history.unshift({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        agentName,
+        agentName: agent.agentName,
         dateLabel: nowLabel,
         channel: feedbackState.channel,
         subject: $('#fc-template-select')?.selectedOptions?.[0]?.textContent || 'Feedback',
@@ -2709,7 +2904,7 @@ function initFeedbackCentre() {
     saveFeedbackHistory();
     renderFeedbackKpis();
     renderFeedbackHistory();
-    logActivity(`Sent feedback to ${targets.length} recipient(s) via ${feedbackState.channel}`);
+    logActivity(`Sent feedback to ${targetAgents.length} recipient(s) via ${feedbackState.channel}`);
   });
 }
 
@@ -2811,6 +3006,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initTeamsEvents();
   loadSharePointState();
   initSharePointEvents();
+  loadApprovals();
+  loadRosterEmails();
   initFeedbackCentre();
   initIntegrationsView();
   initAuthGate();

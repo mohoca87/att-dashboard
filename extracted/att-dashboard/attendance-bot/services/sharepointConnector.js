@@ -131,9 +131,44 @@ async function downloadLatestSharePointFile({ siteUrl, folderPath, filePattern, 
   };
 }
 
+async function fetchRosterEmails({
+  siteUrl = 'https://sitel.sharepoint.com/sites/RomaniaWFME',
+  listName = 'Samsung Agents Roster',
+  graphToken = ''
+}) {
+  const token = String(graphToken || process.env.MS_GRAPH_TOKEN || '').trim();
+  if (!token) {
+    throw new Error('Microsoft Graph token is required to sync the SharePoint Roster.');
+  }
+
+  const { hostname, sitePath } = parseSharePointSiteUrl(siteUrl);
+  const siteId = await resolveSiteId(hostname, sitePath, token);
+  const url = `https://graph.microsoft.com/v1.0/sites/${encodeURIComponent(siteId)}/lists/${encodeURIComponent(listName)}/items?expand=fields&$top=999`;
+  const data = await graphFetchJson(url, token);
+  const items = Array.isArray(data.value) ? data.value : [];
+
+  const roster = {};
+  for (const item of items) {
+    const f = item.fields || {};
+    const name =
+      f.AgentName || f.Agent_x0020_Name || f.FullName || f.Full_x0020_Name || f.Title || f.Name || '';
+    const email =
+      f.Email || f.WorkEmail || f.Work_x0020_Email || f.Mail || f.AgentEmail || f.Agent_x0020_Email || f.UPN || '';
+    if (name && email && String(email).includes('@')) {
+      roster[String(name).trim().toLowerCase()] = String(email).trim();
+    }
+  }
+
+  return {
+    count: Object.keys(roster).length,
+    roster
+  };
+}
+
 module.exports = {
   parseSharePointSiteUrl,
   matchesPattern,
   testSharePointConnection,
-  downloadLatestSharePointFile
+  downloadLatestSharePointFile,
+  fetchRosterEmails
 };

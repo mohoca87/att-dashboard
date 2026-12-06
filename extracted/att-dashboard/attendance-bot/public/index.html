@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Attendance Feedback — Workforce Overview</title>
-    <link rel="stylesheet" href="styles.css?v=16" />
+    <link rel="stylesheet" href="styles.css?v=17" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -336,6 +336,8 @@
                 <div id="bulk-action-bar" class="bulk-bar hidden">
                   <span><strong id="bulk-selected-count">0</strong> selected</span>
                   <div class="bulk-btns">
+                    <button type="button" class="btn secondary small" id="bulk-approve-btn" style="color:var(--green);">✓ Approve</button>
+                    <button type="button" class="btn secondary small" id="bulk-reject-btn" style="color:var(--red);">✕ Not Approve</button>
                     <button type="button" class="btn secondary small" id="bulk-copy-btn">📋 Copy Selected</button>
                     <button type="button" class="btn primary small" id="bulk-teams-btn">💬 Send Selected to Teams</button>
                     <button type="button" class="btn ghost small" id="bulk-clear-btn">Clear Selection</button>
@@ -489,6 +491,8 @@
                 <div class="page-subtitle" id="fc-subtitle">0 messages sent this week, 0 acknowledged, 0 awaiting reply</div>
               </div>
               <div class="toolbar-actions">
+                <span class="badge bg-gray" id="fc-roster-badge">Roster: 0 emails</span>
+                <button type="button" id="fc-sync-roster-btn" class="btn secondary small">🔄 Sync Roster Emails</button>
                 <select id="fc-lob-filter" class="select-input">
                   <option value="">All LOBs</option>
                 </select>
@@ -558,6 +562,7 @@
                   <button type="button" class="chip prompt-chip" data-var="{minutes}">{minutes}</button>
                   <button type="button" class="chip prompt-chip" data-var="{lob}">{lob}</button>
                   <button type="button" class="chip prompt-chip" data-var="{tl}">{tl}</button>
+                  <button type="button" class="chip prompt-chip" data-var="{signature}">{signature}</button>
                 </div>
 
                 <textarea id="fc-message-body" class="teams-textarea" rows="8" placeholder="Write your feedback message..."></textarea>
@@ -567,7 +572,8 @@
                   <div class="fc-channels">
                     <span class="muted" style="font-size:12px;">Send via:</span>
                     <button type="button" class="btn secondary small fc-channel-btn active" data-channel="teams">💬 Teams</button>
-                    <button type="button" class="btn ghost small fc-channel-btn" data-channel="email">✉️ Email</button>
+                    <button type="button" class="btn ghost small fc-channel-btn" data-channel="outlook">📧 Outlook Web</button>
+                    <button type="button" class="btn ghost small fc-channel-btn" data-channel="email">✉️ Mail App</button>
                     <button type="button" class="btn ghost small fc-channel-btn" data-channel="copy">📋 Copy</button>
                   </div>
                   <div class="fc-actions">
@@ -825,24 +831,21 @@
       </div>
     </div>
 
-    <!-- Send Direct Teams Message Modal -->
+    <!-- Send Direct Teams Message Modal (Email-Only, Role-Aware) -->
     <div id="teams-send-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="teams-send-title">
       <div class="modal-card" style="max-width:560px;">
         <div class="modal-header">
-          <h2 id="teams-send-title">Send Message to Manager / TL</h2>
+          <h2 id="teams-send-title">Send Message to Team Leader</h2>
           <button type="button" class="btn ghost small" id="teams-send-close">✕</button>
         </div>
         <div class="modal-body">
           <div class="teams-section">
             <div class="panel-header" style="margin-bottom:4px;">
-              <label class="filter-group-label" style="margin:0;">Select Saved Managers / TLs</label>
-              <button type="button" id="teams-select-all-mgrs" class="btn ghost small">Select All Managers</button>
+              <label class="filter-group-label" style="margin:0;" id="teams-send-direction-label">Recipient Email(s) — Workforce to TL</label>
+              <button type="button" id="teams-save-user-email-btn" class="btn ghost small">+ Save Email</button>
             </div>
-            <div id="teams-recipient-checkboxes" class="teams-directory-list"></div>
-          </div>
-          <div class="teams-section">
-            <label class="filter-group-label" for="teams-recipient-custom">And/Or Enter Extra Teams Email / Webhook URL</label>
-            <input id="teams-recipient-custom" type="text" class="quick-search-input" style="width:100%;" placeholder="manager@company.com or https://..." />
+            <input id="teams-recipient-custom" type="email" class="quick-search-input" style="width:100%;" placeholder="recipient@company.com (comma-separated for multiple)" />
+            <div id="teams-user-saved-emails" class="prompt-chips" style="margin-top:6px;"></div>
           </div>
           <div class="teams-section">
             <label class="filter-group-label" for="teams-direct-message">Message (Editable before sending)</label>
@@ -851,7 +854,7 @@
           <div id="teams-send-feedback" class="muted" style="font-size:13px;"></div>
         </div>
         <div class="modal-footer">
-          <button type="button" id="teams-send-confirm" class="btn primary">🚀 Send Now</button>
+          <button type="button" id="teams-send-confirm" class="btn primary">🚀 Send via Teams</button>
         </div>
       </div>
     </div>
@@ -922,6 +925,15 @@
             <div class="teams-section">
               <label class="filter-group-label" for="acc-display">Display Name</label>
               <input id="acc-display" type="text" class="quick-search-input" placeholder="e.g. Elena Popescu" />
+            </div>
+            <div class="teams-section">
+              <label class="filter-group-label" for="acc-role">Role / Group</label>
+              <select id="acc-role" class="select-input">
+                <option value="TL">TL (Team Leader)</option>
+                <option value="WFM">WFM (Workforce Team)</option>
+                <option value="Quality">Quality</option>
+                <option value="Operations">Operations</option>
+              </select>
             </div>
             <div class="teams-section">
               <label class="filter-group-label" for="acc-tl">Restrict to Team Leader (Optional)</label>
@@ -1067,6 +1079,6 @@
       </div>
     </div>
 
-    <script src="app.js?v=16"></script>
+    <script src="app.js?v=17"></script>
   </body>
 </html>

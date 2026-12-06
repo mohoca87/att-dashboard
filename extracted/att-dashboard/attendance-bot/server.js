@@ -26,11 +26,16 @@ const {
   loadLatestUpload,
   saveLatestUpload,
   loadSharePointState,
-  saveSharePointState
+  saveSharePointState,
+  loadApprovals,
+  saveApprovals,
+  loadRosterEmails,
+  saveRosterEmails
 } = require('./services/cloudStore');
 const {
   testSharePointConnection,
-  downloadLatestSharePointFile
+  downloadLatestSharePointFile,
+  fetchRosterEmails
 } = require('./services/sharepointConnector');
 
 const app = express();
@@ -614,6 +619,77 @@ app.post('/api/sharepoint/webhook-import', async (req, res) => {
     return res.json({ ok: true, fileName: result.fileName, recordsCount: result.records.length });
   } catch (error) {
     return res.status(400).json({ error: error.message });
+  }
+});
+
+app.get('/api/sharepoint/roster', async (req, res) => {
+  try {
+    const roster = await loadRosterEmails();
+    return res.json({ ok: true, count: Object.keys(roster).length, roster });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/sharepoint/roster', async (req, res) => {
+  try {
+    const { siteUrl, listName = 'Samsung Agents Roster', graphToken, roster: manualRoster } = req.body || {};
+    if (manualRoster && typeof manualRoster === 'object') {
+      const existing = await loadRosterEmails();
+      const merged = { ...existing };
+      for (const [k, v] of Object.entries(manualRoster)) {
+        if (k && v && String(v).includes('@')) {
+          merged[String(k).trim().toLowerCase()] = String(v).trim();
+        }
+      }
+      await saveRosterEmails(merged);
+      return res.json({ ok: true, count: Object.keys(merged).length, roster: merged });
+    }
+
+    const sp = await loadSharePointState();
+    const result = await fetchRosterEmails({
+      siteUrl: siteUrl || sp.config?.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME',
+      listName,
+      graphToken: graphToken || sp.config?.graphToken || ''
+    });
+    const existing = await loadRosterEmails();
+    const merged = { ...existing, ...result.roster };
+    await saveRosterEmails(merged);
+    return res.json({ ok: true, count: Object.keys(merged).length, roster: merged });
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+app.get('/api/findings/approvals', async (req, res) => {
+  try {
+    const approvals = await loadApprovals();
+    return res.json({ ok: true, approvals });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/findings/approval', async (req, res) => {
+  try {
+    const { keys = [], approved = true, by = 'Admin' } = req.body || {};
+    if (!Array.isArray(keys) || !keys.length) {
+      return res.status(400).json({ error: 'No finding keys provided.' });
+    }
+    const approvals = await loadApprovals();
+    const at = new Date().toISOString();
+    for (const key of keys) {
+      approvals[key] = {
+        approved: Boolean(approved),
+        approvalStatus: approved ? 'Yes' : 'No',
+        by,
+        at
+      };
+    }
+    await saveApprovals(approvals);
+    return res.json({ ok: true, approvals });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
   }
 });
 

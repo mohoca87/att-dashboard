@@ -172,11 +172,55 @@ async function saveSharePointState(spState) {
   await writeToGitHub('sharepoint-state.json', spState, 'Update SharePoint config and import history').catch(() => false);
 }
 
+async function loadApprovals() {
+  try {
+    const gh = await readFromGitHub('approvals.json');
+    if (gh && gh.parsed && typeof gh.parsed === 'object') return gh.parsed;
+  } catch (e) { /* fallback */ }
+  const localPath = path.join(TMP_DIR, 'sei-approvals.json');
+  try {
+    if (fs.existsSync(localPath)) return JSON.parse(fs.readFileSync(localPath, 'utf8'));
+  } catch (e) { /* ignore */ }
+  return {};
+}
+
+async function saveApprovals(approvals) {
+  const localPath = path.join(TMP_DIR, 'sei-approvals.json');
+  try {
+    fs.writeFileSync(localPath, JSON.stringify(approvals), 'utf8');
+  } catch (e) { /* ignore */ }
+  await writeToGitHub('approvals.json', approvals, 'Update attendance approvals').catch(() => false);
+}
+
+async function loadRosterEmails() {
+  try {
+    const gh = await readFromGitHub('roster-emails.json');
+    if (gh && gh.parsed && typeof gh.parsed === 'object') return gh.parsed;
+  } catch (e) { /* fallback */ }
+  const localPath = path.join(TMP_DIR, 'sei-roster-emails.json');
+  try {
+    if (fs.existsSync(localPath)) return JSON.parse(fs.readFileSync(localPath, 'utf8'));
+  } catch (e) { /* ignore */ }
+  return {};
+}
+
+async function saveRosterEmails(roster) {
+  const localPath = path.join(TMP_DIR, 'sei-roster-emails.json');
+  try {
+    fs.writeFileSync(localPath, JSON.stringify(roster), 'utf8');
+  } catch (e) { /* ignore */ }
+  await writeToGitHub('roster-emails.json', roster, 'Update Samsung Agents Roster emails').catch(() => false);
+}
+
 module.exports = {
   loadUsers,
   saveUsers,
   loadLatestUpload,
   saveLatestUpload,
   loadSharePointState,
-  saveSharePointState
+  saveSharePointState,
+  loadApprovals,
+  saveApprovals,
+  loadRosterEmails,
+  saveRosterEmails
 };
