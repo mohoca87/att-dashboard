@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Attendance Feedback — Workforce Overview</title>
-    <link rel="stylesheet" href="styles.css?v=13" />
+    <link rel="stylesheet" href="styles.css?v=16" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -57,13 +57,13 @@
             <span class="nav-icon">💬</span>
             <span>AI Assistant</span>
           </button>
-          <button type="button" class="nav-item" id="nav-teams-btn">
-            <span class="nav-icon">🔌</span>
-            <span>Teams Integration</span>
+          <button type="button" class="nav-item" data-nav="feedback">
+            <span class="nav-icon">✉️</span>
+            <span>Feedback Centre</span>
           </button>
-          <button type="button" class="nav-item" id="nav-sharepoint-btn">
-            <span class="nav-icon">📁</span>
-            <span>SharePoint Folder</span>
+          <button type="button" class="nav-item" data-nav="integrations" id="nav-integrations-btn">
+            <span class="nav-icon">🔌</span>
+            <span>Integrations</span>
           </button>
           <button type="button" class="nav-item" id="nav-access-btn">
             <span class="nav-icon">🔐</span>
@@ -111,8 +111,8 @@
             <button type="button" class="btn ghost small icon-only-btn" id="warnings-bell-btn" title="Upload details &amp; warnings">
               🔔 <span class="bell-count hidden" id="warnings-count">0</span>
             </button>
-            <button id="teams-open-btn" class="btn secondary small" type="button">
-              <span class="icon">💬</span> Teams Setup
+            <button id="topbar-feedback-btn" class="btn secondary small" type="button">
+              <span>✉️</span> Feedback Centre
             </button>
             <a href="/api/sample" class="btn ghost small" download title="Download sample workbook">📥 Sample</a>
             <label class="btn primary small upload-cta" for="file-input" id="drop-zone">
@@ -140,6 +140,7 @@
         </div>
 
         <main class="dashboard-main">
+          <div id="view-overview" class="view-section">
           <!-- Page Header & Toolbar -->
           <section class="page-header-bar">
             <div>
@@ -475,6 +476,263 @@
               </table>
             </div>
           </section>
+          </div> <!-- /#view-overview -->
+
+          <!-- VIEW: FEEDBACK CENTRE (Screenshot 1) -->
+          <div id="view-feedback" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Workforce / Feedback</div>
+                <div class="page-title-row">
+                  <h1>Feedback Centre</h1>
+                </div>
+                <div class="page-subtitle" id="fc-subtitle">0 messages sent this week, 0 acknowledged, 0 awaiting reply</div>
+              </div>
+              <div class="toolbar-actions">
+                <select id="fc-lob-filter" class="select-input">
+                  <option value="">All LOBs</option>
+                </select>
+                <button type="button" id="fc-new-btn" class="btn primary small">+ New feedback</button>
+              </div>
+            </section>
+
+            <section class="fc-kpis">
+              <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-icon">📨</span> Sent this week</div>
+                <div class="kpi-val-row"><span class="kpi-value" id="fc-sent-count">0</span></div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-icon">✅</span> Acknowledged</div>
+                <div class="kpi-val-row"><span class="kpi-value" id="fc-ack-count">0</span> <span class="kpi-trend green" id="fc-ack-pct">0%</span></div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-icon">⏳</span> Awaiting reply</div>
+                <div class="kpi-val-row"><span class="kpi-value" id="fc-awaiting-count">0</span></div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-icon">🕒</span> Avg response</div>
+                <div class="kpi-val-row"><span class="kpi-value" id="fc-avg-resp">—</span></div>
+              </div>
+            </section>
+
+            <section class="fc-grid">
+              <!-- Left: Recipients -->
+              <div class="panel compact-panel fc-col">
+                <div class="panel-header" style="margin-bottom:8px;">
+                  <h3 class="chart-title" style="margin:0;">Recipients</h3>
+                  <label class="muted" style="font-size:12px;cursor:pointer;"><input type="checkbox" id="fc-select-all" /> Select all</label>
+                </div>
+                <input id="fc-recipient-search" type="text" class="quick-search-input" placeholder="Search recipients..." style="margin-bottom:10px;width:100%;" />
+                <div id="fc-recipients-list" class="fc-recipients-list">
+                  <div class="muted" style="font-size:12px;">Upload a workbook to list agents &amp; exceptions.</div>
+                </div>
+              </div>
+
+              <!-- Center: Compose -->
+              <div class="panel compact-panel fc-col">
+                <div class="panel-header" style="margin-bottom:10px;">
+                  <h3 class="chart-title" style="margin:0;">Compose</h3>
+                  <div class="view-mode-toggle">
+                    <button type="button" class="btn small secondary active" id="fc-mode-edit">Edit</button>
+                    <button type="button" class="btn small ghost" id="fc-mode-preview">Preview</button>
+                  </div>
+                </div>
+
+                <div class="fc-compose-controls">
+                  <select id="fc-template-select" class="select-input" title="Template">
+                    <option value="late_in">Repeated Late IN, formal</option>
+                    <option value="early_out">Early OUT, first notice</option>
+                    <option value="overtime">Overtime acknowledgement</option>
+                    <option value="outage">Outage / Break notice</option>
+                  </select>
+                  <select id="fc-tone-select" class="select-input" title="Tone">
+                    <option value="Supportive">Tone: Supportive</option>
+                    <option value="Formal">Tone: Formal</option>
+                    <option value="Direct">Tone: Direct</option>
+                  </select>
+                </div>
+
+                <div class="prompt-chips" id="fc-var-chips" style="margin:10px 0;">
+                  <button type="button" class="chip prompt-chip" data-var="{agent_name}">{agent_name}</button>
+                  <button type="button" class="chip prompt-chip" data-var="{issue}">{issue}</button>
+                  <button type="button" class="chip prompt-chip" data-var="{minutes}">{minutes}</button>
+                  <button type="button" class="chip prompt-chip" data-var="{lob}">{lob}</button>
+                  <button type="button" class="chip prompt-chip" data-var="{tl}">{tl}</button>
+                </div>
+
+                <textarea id="fc-message-body" class="teams-textarea" rows="8" placeholder="Write your feedback message..."></textarea>
+                <div id="fc-message-preview" class="fc-preview-box hidden"></div>
+
+                <div class="fc-send-bar">
+                  <div class="fc-channels">
+                    <span class="muted" style="font-size:12px;">Send via:</span>
+                    <button type="button" class="btn secondary small fc-channel-btn active" data-channel="teams">💬 Teams</button>
+                    <button type="button" class="btn ghost small fc-channel-btn" data-channel="email">✉️ Email</button>
+                    <button type="button" class="btn ghost small fc-channel-btn" data-channel="copy">📋 Copy</button>
+                  </div>
+                  <div class="fc-actions">
+                    <label class="muted" style="font-size:12px;display:inline-flex;align-items:center;gap:6px;">
+                      <input type="checkbox" id="fc-require-ack" checked /> Require acknowledgement
+                    </label>
+                    <button type="button" id="fc-save-draft" class="btn secondary small">Save draft</button>
+                    <button type="button" id="fc-send-btn" class="btn primary small">Send</button>
+                  </div>
+                </div>
+                <div id="fc-send-status" class="muted" style="font-size:12px;margin-top:6px;"></div>
+              </div>
+
+              <!-- Right: Message History & Templates -->
+              <div class="fc-right-col">
+                <div class="panel compact-panel">
+                  <h3 class="chart-title" id="fc-history-title" style="margin-bottom:10px;">Message history</h3>
+                  <div id="fc-history-list" class="activity-list" style="max-height:220px;">
+                    <div class="muted" style="font-size:12px;">No feedback messages sent yet.</div>
+                  </div>
+                </div>
+
+                <div class="panel compact-panel">
+                  <h3 class="chart-title" style="margin-bottom:10px;">Templates</h3>
+                  <div class="fc-templates-list">
+                    <div class="fc-tpl-row"><span>Repeated Late IN, formal</span><button type="button" class="btn ghost small fc-use-tpl" data-tpl="late_in">Use</button></div>
+                    <div class="fc-tpl-row"><span>Early OUT, first notice</span><button type="button" class="btn ghost small fc-use-tpl" data-tpl="early_out">Use</button></div>
+                    <div class="fc-tpl-row"><span>Overtime acknowledgement</span><button type="button" class="btn ghost small fc-use-tpl" data-tpl="overtime">Use</button></div>
+                    <div class="fc-tpl-row"><span>Outage / Break notice</span><button type="button" class="btn ghost small fc-use-tpl" data-tpl="outage">Use</button></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div> <!-- /#view-feedback -->
+
+          <!-- VIEW: INTEGRATIONS & AUDIT LOG (Screenshot 3) -->
+          <div id="view-integrations" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Admin / Integrations</div>
+                <div class="page-title-row">
+                  <h1>Integrations and Data Sources</h1>
+                </div>
+                <div class="page-subtitle" id="int-subtitle">Manage Excel, SharePoint, OneDrive, and Microsoft Teams connections</div>
+              </div>
+              <div class="toolbar-actions">
+                <button type="button" id="int-refresh-btn" class="btn secondary small">🔄 Refresh status</button>
+              </div>
+            </section>
+
+            <section class="int-grid">
+              <div class="panel compact-panel int-card">
+                <div class="int-card-top">
+                  <span class="int-icon">📊</span>
+                  <div>
+                    <div class="int-title">Excel workbook upload</div>
+                    <span class="badge bg-green" id="int-excel-status">Ready</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;" id="int-excel-meta">Upload .xlsx or .xlsm attendance files directly</div>
+                <div class="int-card-actions">
+                  <label class="btn ghost small" for="file-input" style="cursor:pointer;">Configure</label>
+                  <button type="button" class="btn ghost small" id="int-excel-test">Test</button>
+                </div>
+              </div>
+
+              <div class="panel compact-panel int-card">
+                <div class="int-card-top">
+                  <span class="int-icon">📁</span>
+                  <div>
+                    <div class="int-title">SharePoint folder</div>
+                    <span class="badge bg-gray" id="int-sp-status">Disconnected</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;" id="int-sp-meta">Sync RomaniaWFME attendance workbooks</div>
+                <div class="int-card-actions">
+                  <button type="button" class="btn ghost small" id="int-sp-configure">Configure</button>
+                  <button type="button" class="btn ghost small" id="int-sp-test">Test</button>
+                </div>
+              </div>
+
+              <div class="panel compact-panel int-card">
+                <div class="int-card-top">
+                  <span class="int-icon">💬</span>
+                  <div>
+                    <div class="int-title">Microsoft Teams notifications</div>
+                    <span class="badge bg-gray" id="int-teams-status">Not configured</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;" id="int-teams-meta">Graph API, Webhook, or My Teams App</div>
+                <div class="int-card-actions">
+                  <button type="button" class="btn ghost small" id="int-teams-configure">Configure</button>
+                  <button type="button" class="btn ghost small" id="int-teams-test">Test</button>
+                </div>
+              </div>
+
+              <div class="panel compact-panel int-card">
+                <div class="int-card-top">
+                  <span class="int-icon">☁️</span>
+                  <div>
+                    <div class="int-title">GitHub Cloud Sync (TLs)</div>
+                    <span class="badge bg-green" id="int-cloud-status">Active</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;">Stores latest workbook &amp; TL accounts on data branch</div>
+                <div class="int-card-actions">
+                  <button type="button" class="btn ghost small" id="int-cloud-sync">Sync Now</button>
+                </div>
+              </div>
+
+              <div class="panel compact-panel int-card">
+                <div class="int-card-top">
+                  <span class="int-icon">🔐</span>
+                  <div>
+                    <div class="int-title">TL Users &amp; Permissions</div>
+                    <span class="badge bg-green" id="int-users-count">0 users</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;">Manage TL logins, scopes, and access rights</div>
+                <div class="int-card-actions">
+                  <button type="button" class="btn ghost small" id="int-users-configure">Configure</button>
+                </div>
+              </div>
+
+              <div class="panel compact-panel int-card">
+                <div class="int-card-top">
+                  <span class="int-icon">💻</span>
+                  <div>
+                    <div class="int-title">OneDrive Local Watcher</div>
+                    <span class="badge bg-blue">sync-onedrive.ps1</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;">Auto-pushes local OneDrive .xlsm files to Vercel</div>
+                <div class="int-card-actions">
+                  <button type="button" class="btn ghost small" id="int-copy-ps">Copy Command</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Audit Log Table -->
+            <section class="panel compact-panel">
+              <div class="panel-header" style="margin-bottom:10px;">
+                <h3 class="chart-title" style="margin:0;">Audit log</h3>
+                <div class="header-actions">
+                  <input id="audit-search" type="text" class="quick-search-input" placeholder="Search audit log..." />
+                  <button type="button" id="audit-export-csv" class="btn secondary small">⬇ Export CSV</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="findings-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>User</th>
+                      <th>Action</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-log-tbody">
+                    <tr><td colspan="4" class="muted" style="text-align:center;">No audit events recorded yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div> <!-- /#view-integrations -->
         </main>
       </div>
     </div>
@@ -809,6 +1067,6 @@
       </div>
     </div>
 
-    <script src="app.js?v=15"></script>
+    <script src="app.js?v=16"></script>
   </body>
 </html>

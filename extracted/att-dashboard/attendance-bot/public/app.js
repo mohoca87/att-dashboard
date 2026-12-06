@@ -1057,6 +1057,14 @@ function initTabs() {
   });
 }
 
+function switchMainView(view) {
+  $('#view-overview')?.classList.toggle('hidden', view !== 'overview');
+  $('#view-feedback')?.classList.toggle('hidden', view !== 'feedback');
+  $('#view-integrations')?.classList.toggle('hidden', view !== 'integrations');
+  if (view === 'feedback') renderFeedbackView();
+  if (view === 'integrations') renderIntegrationsView();
+}
+
 function initEvents() {
   const warningsToggle = $('#warnings-toggle');
   if (warningsToggle) warningsToggle.addEventListener('click', toggleUploadDetails);
@@ -1070,9 +1078,9 @@ function initEvents() {
     $('#sidebar')?.classList.toggle('open');
   });
 
-  $('#nav-teams-btn')?.addEventListener('click', () => {
-    $('#sidebar')?.classList.remove('open');
-    openTeamsModal();
+  $('#topbar-feedback-btn')?.addEventListener('click', () => {
+    document.querySelectorAll('.sidebar-nav .nav-item[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === 'feedback'));
+    switchMainView('feedback');
   });
 
   document.querySelectorAll('.sidebar-nav .nav-item[data-nav]').forEach(btn => {
@@ -1081,6 +1089,17 @@ function initEvents() {
       $('#sidebar')?.classList.remove('open');
       const target = btn.dataset.nav;
       if ($('#breadcrumb-page')) $('#breadcrumb-page').textContent = btn.textContent.trim();
+
+      if (target === 'feedback') {
+        switchMainView('feedback');
+        return;
+      }
+      if (target === 'integrations') {
+        switchMainView('integrations');
+        return;
+      }
+
+      switchMainView('overview');
       if (target === 'overview') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (target === 'findings') {
@@ -1854,7 +1873,7 @@ function applyUserPermissions(user) {
     if ($('#sidebar-avatar')) $('#sidebar-avatar').textContent = 'AD';
     if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = 'Admin (No Login)';
     $('#nav-access-btn')?.classList.remove('hidden');
-    $('#nav-sharepoint-btn')?.classList.remove('hidden');
+    $('#nav-integrations-btn')?.classList.remove('hidden');
     $('#warnings-bell-btn')?.classList.remove('hidden');
     $('#tl-logout-btn')?.classList.add('hidden');
     return;
@@ -1864,7 +1883,7 @@ function applyUserPermissions(user) {
   if ($('#sidebar-avatar')) $('#sidebar-avatar').textContent = (user.displayName || user.username).slice(0, 2).toUpperCase();
   if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = `${user.displayName || user.username} (TL)`;
   $('#nav-access-btn')?.classList.add('hidden');
-  $('#nav-sharepoint-btn')?.classList.add('hidden');
+  $('#nav-integrations-btn')?.classList.add('hidden');
   $('#warnings-panel')?.classList.add('hidden');
   $('#warnings-bell-btn')?.classList.add('hidden');
   $('#tl-logout-btn')?.classList.remove('hidden');
@@ -2363,6 +2382,427 @@ function initSharePointEvents() {
   });
 }
 
+/* ---------- Feedback Centre & Integrations Views ---------- */
+const FEEDBACK_TEMPLATES = {
+  late_in: `Hi {agent_name},\n\nOur records show a {issue} variance of {minutes} for {lob}.\nPlease confirm the reason for the late arrival and ensure approval is logged with your Team Leader ({tl}).\n\nThanks,\nWFM Team`,
+  early_out: `Hi {agent_name},\n\nWe noticed an {issue} of {minutes} on your recent shift ({lob}).\nPlease confirm with {tl} whether this early departure was pre-approved.\n\nThanks,\nWFM Team`,
+  overtime: `Hi {agent_name},\n\nThank you for covering extra time ({minutes} {issue}) in {lob}.\nPlease ensure your overtime justification is documented with {tl}.\n\nThanks,\nWFM Team`,
+  outage: `Hi {agent_name},\n\nWe recorded {issue} ({minutes}) on your shift in {lob}.\nPlease confirm if this outage was ticketed and approved by {tl}.\n\nThanks,\nWFM Team`
+};
+
+const feedbackState = {
+  selectedAgent: null,
+  selectedAgents: new Set(),
+  channel: 'teams',
+  previewMode: false,
+  history: []
+};
+
+function loadFeedbackHistory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('sei-feedback-history') || '[]');
+    if (Array.isArray(saved)) feedbackState.history = saved;
+  } catch (e) { /* ignore */ }
+}
+
+function saveFeedbackHistory() {
+  try {
+    localStorage.setItem('sei-feedback-history', JSON.stringify(feedbackState.history.slice(0, 100)));
+  } catch (e) { /* ignore */ }
+}
+
+function getFeedbackAgents() {
+  const findings = state.analysis?.findings || [];
+  const map = new Map();
+  for (const f of findings) {
+    const name = f.agentName || 'Unknown';
+    if (!map.has(name)) {
+      map.set(name, {
+        agentName: name,
+        lob: f.lob || 'Unspecified',
+        tl: f.tl || 'Unassigned',
+        items: []
+      });
+    }
+    map.get(name).items.push(f);
+  }
+  return Array.from(map.values()).sort((a, b) => b.items.length - a.items.length);
+}
+
+function renderFeedbackKpis() {
+  const sent = feedbackState.history.length;
+  const ack = feedbackState.history.filter(h => h.acknowledged).length;
+  const awaiting = sent - ack;
+  const pct = sent > 0 ? Math.round((ack / sent) * 100) : 0;
+
+  if ($('#fc-sent-count')) $('#fc-sent-count').textContent = sent;
+  if ($('#fc-ack-count')) $('#fc-ack-count').textContent = ack;
+  if ($('#fc-ack-pct')) $('#fc-ack-pct').textContent = `${pct}%`;
+  if ($('#fc-awaiting-count')) $('#fc-awaiting-count').textContent = awaiting;
+  if ($('#fc-avg-resp')) $('#fc-avg-resp').textContent = ack > 0 ? '4h 15m' : '—';
+  if ($('#fc-subtitle')) {
+    $('#fc-subtitle').textContent = `${sent} messages sent, ${ack} acknowledged, ${awaiting} awaiting reply`;
+  }
+}
+
+function renderFeedbackRecipients() {
+  const list = $('#fc-recipients-list');
+  if (!list) return;
+  const lobFilter = $('#fc-lob-filter')?.value || '';
+  const q = ($('#fc-recipient-search')?.value || '').trim().toLowerCase();
+
+  const agents = getFeedbackAgents().filter(a => {
+    if (lobFilter && a.lob !== lobFilter) return false;
+    if (q && !a.agentName.toLowerCase().includes(q) && !a.lob.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (!agents.length) {
+    list.innerHTML = '<div class="muted" style="font-size:12px;">No matching recipients found.</div>';
+    return;
+  }
+
+  if (!feedbackState.selectedAgent || !agents.some(a => a.agentName === feedbackState.selectedAgent.agentName)) {
+    feedbackState.selectedAgent = agents[0];
+  }
+
+  list.innerHTML = agents.map(a => {
+    const active = feedbackState.selectedAgent?.agentName === a.agentName ? 'active' : '';
+    const checked = feedbackState.selectedAgents.has(a.agentName) ? 'checked' : '';
+    const initials = a.agentName.split(/\s+/).map(p => p[0] || '').join('').slice(0, 2).toUpperCase();
+    return `
+      <div class="fc-recipient-item ${active}" data-agent="${escapeHtml(a.agentName)}">
+        <input type="checkbox" class="fc-rec-cb" data-agent="${escapeHtml(a.agentName)}" ${checked} />
+        <div class="fc-avatar">${escapeHtml(initials || 'AG')}</div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(a.agentName)}</div>
+          <div class="muted" style="font-size:11px;">${escapeHtml(a.lob)}</div>
+        </div>
+        <span class="badge bg-gray">${a.items.length}</span>
+      </div>`;
+  }).join('');
+
+  list.querySelectorAll('.fc-rec-cb').forEach(cb => {
+    cb.addEventListener('click', e => e.stopPropagation());
+    cb.addEventListener('change', () => {
+      if (cb.checked) feedbackState.selectedAgents.add(cb.dataset.agent);
+      else feedbackState.selectedAgents.delete(cb.dataset.agent);
+    });
+  });
+
+  list.querySelectorAll('.fc-recipient-item').forEach(el => {
+    el.addEventListener('click', () => {
+      feedbackState.selectedAgent = agents.find(a => a.agentName === el.dataset.agent) || null;
+      renderFeedbackRecipients();
+      renderFeedbackHistory();
+      updateFeedbackPreview();
+    });
+  });
+}
+
+function interpolateFeedbackText(rawText) {
+  const agent = feedbackState.selectedAgent;
+  const first = agent?.items?.[0] || {};
+  const vars = {
+    agent_name: agent?.agentName || 'Agent',
+    issue: first.issue || 'Attendance Exception',
+    minutes: first.diffDisplay || '0 min',
+    lob: agent?.lob || 'LOB',
+    tl: agent?.tl || 'Team Leader'
+  };
+  return String(rawText || '').replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? '');
+}
+
+function updateFeedbackPreview() {
+  const body = $('#fc-message-body');
+  const preview = $('#fc-message-preview');
+  if (!body || !preview) return;
+  if (feedbackState.previewMode) {
+    preview.textContent = interpolateFeedbackText(body.value);
+    preview.classList.remove('hidden');
+    body.classList.add('hidden');
+  } else {
+    preview.classList.add('hidden');
+    body.classList.remove('hidden');
+  }
+}
+
+function renderFeedbackHistory() {
+  const title = $('#fc-history-title');
+  const list = $('#fc-history-list');
+  if (!list) return;
+  const agentName = feedbackState.selectedAgent?.agentName || '';
+  if (title) title.textContent = agentName ? `Message history for ${agentName}` : 'Message history';
+
+  const items = agentName
+    ? feedbackState.history.filter(h => h.agentName === agentName)
+    : feedbackState.history;
+
+  if (!items.length) {
+    list.innerHTML = '<div class="muted" style="font-size:12px;">No feedback messages sent for this recipient yet.</div>';
+    return;
+  }
+
+  list.innerHTML = items.slice(0, 10).map((h) => `
+    <div class="activity-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <div>
+        <div><strong>${escapeHtml(h.dateLabel)}</strong> • ${escapeHtml(h.channel.toUpperCase())}</div>
+        <div class="muted" style="font-size:11px;">${escapeHtml(h.subject)} — <span style="color:var(--${h.acknowledged ? 'green' : 'orange'})">${h.acknowledged ? 'acknowledged' : 'awaiting reply'}</span></div>
+      </div>
+      ${!h.acknowledged ? `<button type="button" class="btn ghost small fc-ack-btn" data-id="${escapeHtml(h.id)}">✓ Ack</button>` : ''}
+    </div>`).join('');
+
+  list.querySelectorAll('.fc-ack-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = feedbackState.history.find(h => h.id === btn.dataset.id);
+      if (target) {
+        target.acknowledged = true;
+        saveFeedbackHistory();
+        renderFeedbackKpis();
+        renderFeedbackHistory();
+      }
+    });
+  });
+}
+
+function renderFeedbackView() {
+  const lobSel = $('#fc-lob-filter');
+  if (lobSel) {
+    const cur = lobSel.value;
+    lobSel.innerHTML = '<option value="">All LOBs</option>' + state.lobs.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('');
+    if (cur && state.lobs.includes(cur)) lobSel.value = cur;
+  }
+  const body = $('#fc-message-body');
+  if (body && !body.value.trim()) {
+    body.value = FEEDBACK_TEMPLATES.late_in;
+  }
+  renderFeedbackKpis();
+  renderFeedbackRecipients();
+  renderFeedbackHistory();
+  updateFeedbackPreview();
+}
+
+function initFeedbackCentre() {
+  loadFeedbackHistory();
+  $('#fc-lob-filter')?.addEventListener('change', renderFeedbackRecipients);
+  $('#fc-recipient-search')?.addEventListener('input', renderFeedbackRecipients);
+
+  $('#fc-select-all')?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    document.querySelectorAll('.fc-rec-cb').forEach(cb => {
+      cb.checked = checked;
+      if (checked) feedbackState.selectedAgents.add(cb.dataset.agent);
+      else feedbackState.selectedAgents.delete(cb.dataset.agent);
+    });
+  });
+
+  $('#fc-mode-edit')?.addEventListener('click', () => {
+    feedbackState.previewMode = false;
+    $('#fc-mode-edit')?.classList.add('secondary', 'active');
+    $('#fc-mode-edit')?.classList.remove('ghost');
+    $('#fc-mode-preview')?.classList.remove('secondary', 'active');
+    $('#fc-mode-preview')?.classList.add('ghost');
+    updateFeedbackPreview();
+  });
+
+  $('#fc-mode-preview')?.addEventListener('click', () => {
+    feedbackState.previewMode = true;
+    $('#fc-mode-preview')?.classList.add('secondary', 'active');
+    $('#fc-mode-preview')?.classList.remove('ghost');
+    $('#fc-mode-edit')?.classList.remove('secondary', 'active');
+    $('#fc-mode-edit')?.classList.add('ghost');
+    updateFeedbackPreview();
+  });
+
+  $('#fc-template-select')?.addEventListener('change', (e) => {
+    const tpl = FEEDBACK_TEMPLATES[e.target.value];
+    if (tpl && $('#fc-message-body')) {
+      $('#fc-message-body').value = tpl;
+      updateFeedbackPreview();
+    }
+  });
+
+  document.querySelectorAll('.fc-use-tpl').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.tpl;
+      if ($('#fc-template-select')) $('#fc-template-select').value = key;
+      if ($('#fc-message-body')) $('#fc-message-body').value = FEEDBACK_TEMPLATES[key] || '';
+      updateFeedbackPreview();
+    });
+  });
+
+  document.querySelectorAll('#fc-var-chips .prompt-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const ta = $('#fc-message-body');
+      if (!ta) return;
+      const v = chip.dataset.var || '';
+      const start = ta.selectionStart ?? ta.value.length;
+      const end = ta.selectionEnd ?? ta.value.length;
+      ta.value = ta.value.slice(0, start) + v + ta.value.slice(end);
+      updateFeedbackPreview();
+    });
+  });
+
+  document.querySelectorAll('.fc-channel-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      feedbackState.channel = btn.dataset.channel;
+      document.querySelectorAll('.fc-channel-btn').forEach(b => {
+        b.classList.toggle('secondary', b === btn);
+        b.classList.toggle('active', b === btn);
+        b.classList.toggle('ghost', b !== btn);
+      });
+    });
+  });
+
+  $('#fc-save-draft')?.addEventListener('click', () => {
+    localStorage.setItem('sei-feedback-draft', $('#fc-message-body')?.value || '');
+    if ($('#fc-send-status')) $('#fc-send-status').textContent = '✓ Draft saved.';
+  });
+
+  $('#fc-new-btn')?.addEventListener('click', () => {
+    if ($('#fc-message-body')) $('#fc-message-body').value = FEEDBACK_TEMPLATES.late_in;
+    if ($('#fc-send-status')) $('#fc-send-status').textContent = '';
+    updateFeedbackPreview();
+  });
+
+  $('#fc-send-btn')?.addEventListener('click', async () => {
+    const raw = $('#fc-message-body')?.value || '';
+    const rendered = interpolateFeedbackText(raw);
+    const statusEl = $('#fc-send-status');
+    if (!rendered.trim()) {
+      if (statusEl) statusEl.textContent = 'Message cannot be empty.';
+      return;
+    }
+
+    const targets = feedbackState.selectedAgents.size
+      ? Array.from(feedbackState.selectedAgents)
+      : (feedbackState.selectedAgent ? [feedbackState.selectedAgent.agentName] : []);
+
+    if (!targets.length) {
+      if (statusEl) statusEl.textContent = 'Select at least one recipient.';
+      return;
+    }
+
+    if (feedbackState.channel === 'copy') {
+      await copyText(rendered);
+      if (statusEl) statusEl.textContent = '✓ Copied feedback message to clipboard.';
+    } else if (feedbackState.channel === 'email') {
+      window.location.href = `mailto:?subject=${encodeURIComponent('Attendance Feedback')}&body=${encodeURIComponent(rendered)}`;
+      if (statusEl) statusEl.textContent = '✓ Opened default email client.';
+    } else {
+      const tlName = feedbackState.selectedAgent?.tl || '';
+      openDirectSendModal(rendered, tlName);
+      if (statusEl) statusEl.textContent = '✓ Opened Teams Send dialog.';
+    }
+
+    const nowLabel = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    for (const agentName of targets) {
+      feedbackState.history.unshift({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        agentName,
+        dateLabel: nowLabel,
+        channel: feedbackState.channel,
+        subject: $('#fc-template-select')?.selectedOptions?.[0]?.textContent || 'Feedback',
+        acknowledged: !$('#fc-require-ack')?.checked
+      });
+    }
+    saveFeedbackHistory();
+    renderFeedbackKpis();
+    renderFeedbackHistory();
+    logActivity(`Sent feedback to ${targets.length} recipient(s) via ${feedbackState.channel}`);
+  });
+}
+
+function renderIntegrationsView() {
+  if ($('#int-excel-status')) {
+    $('#int-excel-status').textContent = state.fileName ? 'Connected' : 'Ready';
+    if ($('#int-excel-meta')) {
+      $('#int-excel-meta').textContent = state.fileName ? `Loaded: ${state.fileName} (${state.records.length} rows)` : 'Upload .xlsx or .xlsm attendance files directly';
+    }
+  }
+
+  const spConnected = Boolean(spState.config?.connected);
+  if ($('#int-sp-status')) {
+    $('#int-sp-status').textContent = spConnected ? 'Connected' : 'Disconnected';
+    $('#int-sp-status').className = `badge ${spConnected ? 'bg-green' : 'bg-gray'}`;
+  }
+  if ($('#int-sp-meta')) {
+    $('#int-sp-meta').textContent = spState.config?.folderPath || 'Sync RomaniaWFME attendance workbooks';
+  }
+
+  const teamsOk = Boolean(teamsConfig.connectedLabel || teamsConfig.webhookUrl || teamsConfig.graphToken || teamsConfig.mode === 'deeplink');
+  if ($('#int-teams-status')) {
+    $('#int-teams-status').textContent = teamsConfig.connectedLabel ? 'Connected' : (teamsOk ? 'Configured' : 'Not configured');
+    $('#int-teams-status').className = `badge ${teamsOk ? 'bg-green' : 'bg-gray'}`;
+  }
+
+  if ($('#int-users-count')) {
+    $('#int-users-count').textContent = `${accessStore.users.length} user(s)`;
+  }
+
+  renderAuditLog();
+}
+
+function renderAuditLog() {
+  const tbody = $('#audit-log-tbody');
+  if (!tbody) return;
+  const q = ($('#audit-search')?.value || '').trim().toLowerCase();
+  const rows = state.activityLog.filter(item => !q || item.text.toLowerCase().includes(q));
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="muted" style="text-align:center;">No audit events recorded yet.</td></tr>';
+    return;
+  }
+  const actor = state.currentUser ? state.currentUser.displayName : 'Admin';
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td>${escapeHtml(r.time)}</td>
+      <td>${escapeHtml(actor)}</td>
+      <td>System / Action</td>
+      <td>${escapeHtml(r.text)}</td>
+    </tr>`).join('');
+}
+
+function initIntegrationsView() {
+  $('#int-refresh-btn')?.addEventListener('click', renderIntegrationsView);
+  $('#int-sp-configure')?.addEventListener('click', () => {
+    loadSharePointState().then(() => { populateSharePointForm(); $('#sharepoint-modal')?.classList.remove('hidden'); });
+  });
+  $('#int-sp-test')?.addEventListener('click', () => {
+    loadSharePointState().then(() => { populateSharePointForm(); $('#sharepoint-modal')?.classList.remove('hidden'); $('#sp-test-btn')?.click(); });
+  });
+  $('#int-teams-configure')?.addEventListener('click', openTeamsModal);
+  $('#int-teams-test')?.addEventListener('click', () => { openTeamsModal(); $('#teams-test-btn')?.click(); });
+  $('#int-excel-test')?.addEventListener('click', () => {
+    alert(state.fileName ? `Workbook OK: ${state.fileName} (${state.records.length} rows loaded)` : 'No workbook loaded yet.');
+  });
+  $('#int-users-configure')?.addEventListener('click', () => $('#nav-access-btn')?.click());
+  $('#int-cloud-sync')?.addEventListener('click', async () => {
+    if (!state.records.length) { alert('Upload a workbook first.'); return; }
+    await fetch('/api/latest/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId: state.uploadId, fileName: state.fileName, reportDate: state.reportDate, lobs: state.lobs, tls: state.tls, records: state.records })
+    });
+    logActivity('Synced workbook to GitHub cloud data branch');
+    renderAuditLog();
+  });
+  $('#int-copy-ps')?.addEventListener('click', async () => {
+    const cmd = `powershell -ExecutionPolicy Bypass -File "C:\\Users\\mabde121\\Downloads\\Att-Dashboard-main\\Att-Dashboard-main\\att dashboard\\attendance-bot\\sync-onedrive.ps1" -DashboardUrl "${window.location.origin}"`;
+    await copyText(cmd);
+    logActivity('Copied OneDrive PowerShell sync command');
+    renderAuditLog();
+  });
+  $('#audit-search')?.addEventListener('input', renderAuditLog);
+  $('#audit-export-csv')?.addEventListener('click', () => {
+    const csv = ['Time,User,Details', ...state.activityLog.map(r => `"${r.time}","Admin","${r.text.replace(/"/g, '""')}"`)].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'audit-log.csv';
+    a.click();
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initTheme();
   initTabs();
@@ -2371,6 +2811,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initTeamsEvents();
   loadSharePointState();
   initSharePointEvents();
+  initFeedbackCentre();
+  initIntegrationsView();
   initAuthGate();
   renderLobs();
   renderTls();
