@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Attendance Feedback — Workforce Overview</title>
-    <link rel="stylesheet" href="styles.css?v=17" />
+    <link rel="stylesheet" href="styles.css?v=18" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -14,77 +14,100 @@
   </head>
   <body>
     <div class="app-shell">
-      <!-- Left Sidebar -->
+      <!-- Left Sidebar (Dashcraft Dark Navy Style) -->
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-brand">
           <div class="logo-mark">AF</div>
           <div>
             <div class="brand-name">Attendance Feedback</div>
-            <div class="brand-sub">Workforce Analytics</div>
+            <div class="brand-sub">WORKFORCE INTELLIGENCE</div>
           </div>
         </div>
 
         <div class="sidebar-workspace">
-          <select id="sidebar-lob-quick" class="select-input workspace-select" title="Quick LOB Filter">
+          <div class="sidebar-section-label" style="margin-top:0;">WORKSPACE</div>
+          <div class="workspace-pill-card">
+            <span class="ws-dot"></span>
+            <span id="sidebar-workspace-name" class="ws-name">WFM Operations</span>
+          </div>
+          <select id="sidebar-lob-quick" class="select-input workspace-select" title="Quick LOB Filter" style="margin-top:6px;">
             <option value="">All Lines of Business</option>
           </select>
         </div>
 
         <nav class="sidebar-nav" aria-label="Main Navigation">
+          <div class="sidebar-section-label">OVERVIEW</div>
           <button type="button" class="nav-item active" data-nav="overview">
-            <span class="nav-icon">📊</span>
+            <span class="nav-icon">◧</span>
             <span>Overview</span>
           </button>
           <button type="button" class="nav-item" data-nav="findings">
-            <span class="nav-icon">🔍</span>
+            <span class="nav-icon">☰</span>
             <span>Findings</span>
             <span class="nav-badge" id="nav-findings-badge">0</span>
           </button>
           <button type="button" class="nav-item" data-nav="approvals">
-            <span class="nav-icon">✅</span>
+            <span class="nav-icon">✓</span>
             <span>Approvals</span>
             <span class="nav-badge warn" id="nav-pending-badge">0</span>
           </button>
           <button type="button" class="nav-item" data-nav="reports">
-            <span class="nav-icon">📈</span>
+            <span class="nav-icon">♣</span>
             <span>LOB &amp; TL Breakdown</span>
           </button>
           <button type="button" class="nav-item" data-nav="search">
-            <span class="nav-icon">👤</span>
+            <span class="nav-icon">◎</span>
             <span>Agent Search</span>
           </button>
-          <button type="button" class="nav-item" data-nav="chat">
-            <span class="nav-icon">💬</span>
+          <button type="button" class="nav-item" data-nav="ai">
+            <span class="nav-icon">✦</span>
             <span>AI Assistant</span>
           </button>
           <button type="button" class="nav-item" data-nav="feedback">
-            <span class="nav-icon">✉️</span>
+            <span class="nav-icon">⚡</span>
             <span>Feedback Centre</span>
           </button>
+
+          <div class="sidebar-section-label" id="nav-configure-label">CONFIGURE</div>
           <button type="button" class="nav-item" data-nav="integrations" id="nav-integrations-btn">
-            <span class="nav-icon">🔌</span>
+            <span class="nav-icon">⌘</span>
             <span>Integrations</span>
           </button>
-          <button type="button" class="nav-item" id="nav-access-btn">
-            <span class="nav-icon">🔐</span>
+          <button type="button" class="nav-item" data-nav="access" id="nav-access-btn">
+            <span class="nav-icon">🔑</span>
             <span>TL Users &amp; Permissions</span>
           </button>
         </nav>
 
         <div class="sidebar-footer">
-          <div class="sidebar-user">
-            <div class="user-avatar" id="sidebar-avatar">AD</div>
-            <div class="user-meta">
-              <div class="user-name" id="sidebar-user-name">Admin (No Login)</div>
-              <div class="user-role" id="teams-status-badge">Teams: Setup</div>
-            </div>
-          </div>
-          <button id="tl-logout-btn" class="btn ghost small sidebar-theme-btn hidden" type="button">
-            <span>🚪</span> Sign Out (TL)
-          </button>
           <button id="theme-toggle" class="btn ghost small sidebar-theme-btn" type="button">
             <span class="icon">🌙</span> Dark Mode
           </button>
+
+          <button type="button" id="nav-playbook-btn" class="playbook-card">
+            <div class="playbook-q">?</div>
+            <div style="flex:1;min-width:0;">
+              <div class="playbook-title">Need a hand?</div>
+              <div class="playbook-sub">Read the playbook</div>
+            </div>
+            <span class="playbook-arrow">›</span>
+          </button>
+
+          <div class="sidebar-user">
+            <div class="user-avatar" id="sidebar-avatar">MA</div>
+            <div class="user-meta">
+              <div class="user-name" id="sidebar-user-name">Mohamed Abdelkhaleq</div>
+              <div class="user-role" id="teams-status-badge">WFM Analyst</div>
+            </div>
+          </div>
+
+          <button id="tl-logout-btn" class="btn ghost small sidebar-theme-btn hidden" type="button">
+            <span>🚪</span> Sign Out
+          </button>
+
+          <div class="copyright-footer">
+            © 2026 Mohamed Abdelkhaleq<br />WFM Analyst
+          </div>
         </div>
       </aside>
 
@@ -141,16 +164,18 @@
 
         <main class="dashboard-main">
           <div id="view-overview" class="view-section">
-          <!-- Page Header & Toolbar -->
+          <!-- Page Header & Greeting -->
           <section class="page-header-bar">
             <div>
-              <div class="breadcrumb">Workforce / <span id="breadcrumb-page">Overview</span></div>
+              <div class="greeting-meta">
+                <span id="greeting-date">TODAY</span> • <span class="live-text">LIVE</span> • <span id="breadcrumb-workspace">WFM Operations</span> / <span id="breadcrumb-page">Overview</span>
+              </div>
               <div class="page-title-row">
-                <h1>Attendance Overview</h1>
+                <h1 id="greeting-title">Good morning, Mohamed Abdelkhaleq</h1>
                 <span class="file-pill muted" id="file-name-display">No workbook loaded</span>
               </div>
               <div class="page-subtitle" id="overview-subtitle">
-                Upload an .xlsx / .xlsm attendance workbook or download the sample file to begin.
+                Here's what's happening across your workforce today.
               </div>
             </div>
 
@@ -161,9 +186,31 @@
                 <option value="markdown">Teams Markdown</option>
               </select>
               <button id="copy-all" class="btn secondary small" type="button">📋 Copy Report</button>
-              <button id="export-xlsx" class="btn secondary small" type="button">📊 Export Excel</button>
+              <button id="export-xlsx" class="btn primary small" type="button">📊 Export report</button>
               <button id="export-csv" class="btn ghost small" type="button">📄 CSV</button>
               <button id="upload-btn" class="btn primary small hidden" type="button">⚡ Analyze</button>
+            </div>
+          </section>
+
+          <!-- Template System Bar (Screenshot 1) -->
+          <section class="panel compact-panel template-bar">
+            <div>
+              <div class="filter-group-label" style="margin:0;">TEMPLATE SYSTEM</div>
+              <div class="muted" style="font-size:12px;">Choose a view that matches the work</div>
+            </div>
+            <div class="template-pills">
+              <button type="button" class="tpl-pill active" data-tpl-view="executive">
+                <strong>Executive</strong><span>KPIs &amp; charts</span>
+              </button>
+              <button type="button" class="tpl-pill" data-tpl-view="operations">
+                <strong>Operations</strong><span>Review queue</span>
+              </button>
+              <button type="button" class="tpl-pill" data-tpl-view="teams">
+                <strong>Teams</strong><span>Compare groups</span>
+              </button>
+              <button type="button" class="tpl-pill" data-tpl-view="agent">
+                <strong>Agent detail</strong><span>Inspect one person</span>
+              </button>
             </div>
           </section>
 
@@ -739,6 +786,82 @@
               </div>
             </section>
           </div> <!-- /#view-integrations -->
+
+          <!-- VIEW: AI ASSISTANT HERO PAGE (Screenshot 2) -->
+          <div id="view-ai" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">WORKFORCE INTELLIGENCE</div>
+                <div class="page-title-row">
+                  <h1>AI Assistant</h1>
+                </div>
+                <div class="page-subtitle">Ask questions about exceptions, trends, and team coverage.</div>
+              </div>
+            </section>
+
+            <section class="panel ai-hero-card">
+              <div class="ai-sparkle-badge">✦</div>
+              <h2>What would you like to understand?</h2>
+              <p class="muted" style="margin:4px 0 18px;font-size:13px;">
+                Try "Which LOB has the most late IN exceptions?" or "Show all unapproved Early OUT"
+              </p>
+
+              <div class="ai-hero-input-wrap">
+                <span class="search-icon">🔍</span>
+                <input id="ai-hero-input" type="text" placeholder="Ask about your attendance data..." />
+                <button type="button" id="ai-hero-ask-btn" class="btn primary">Ask</button>
+              </div>
+
+              <div class="prompt-chips" style="justify-content:center;margin-top:14px;">
+                <button type="button" class="chip prompt-chip ai-hero-chip" data-prompt="Show all Late IN">Late IN summary</button>
+                <button type="button" class="chip prompt-chip ai-hero-chip" data-prompt="Show all unapproved Early OUT">Find approval risks</button>
+                <button type="button" class="chip prompt-chip ai-hero-chip" data-prompt="Who has overtime?">Overtime list</button>
+                <button type="button" class="chip prompt-chip ai-hero-chip" data-prompt="Show all outages">Outages</button>
+              </div>
+            </section>
+
+            <section class="panel compact-panel hidden" id="ai-hero-results-panel">
+              <div id="ai-hero-results" class="chat-messages" style="min-height:140px;max-height:520px;"></div>
+            </section>
+          </div> <!-- /#view-ai -->
+
+          <!-- VIEW: TL USERS & PERMISSIONS PAGE (Screenshot 3) -->
+          <div id="view-access" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">ACCESS CONTROL</div>
+                <div class="page-title-row">
+                  <h1>TL Users &amp; Permissions</h1>
+                </div>
+                <div class="page-subtitle">Control who can review, approve, export, and manage team data.</div>
+              </div>
+              <div class="toolbar-actions">
+                <button type="button" id="access-page-copy-link" class="btn secondary small">🔗 Copy TL Login Link</button>
+                <button type="button" id="access-page-copy-env" class="btn ghost small">📋 Copy TL_USERS_JSON</button>
+                <button type="button" id="access-open-create-btn" class="btn primary small">+ Invite user</button>
+              </div>
+            </section>
+
+            <section class="panel compact-panel">
+              <div class="table-wrap">
+                <table class="findings-table access-table">
+                  <thead>
+                    <tr>
+                      <th>USER</th>
+                      <th>ROLE</th>
+                      <th>LOB / TL ACCESS</th>
+                      <th>APPROVAL ACCESS</th>
+                      <th>STATUS</th>
+                      <th>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody id="access-page-tbody">
+                    <tr><td colspan="6" class="muted" style="text-align:center;padding:24px;">No users created yet. Click "+ Invite user" to add a TL or WFM user.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div> <!-- /#view-access -->
         </main>
       </div>
     </div>
@@ -1079,6 +1202,48 @@
       </div>
     </div>
 
-    <script src="app.js?v=17"></script>
+    <!-- Playbook Guide Modal -->
+    <div id="playbook-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="playbook-title">
+      <div class="modal-card" style="max-width:740px;">
+        <div class="modal-header">
+          <div>
+            <div class="breadcrumb" style="margin-bottom:2px;">DOCUMENTATION</div>
+            <h2 id="playbook-title">📖 Attendance Feedback Playbook</h2>
+          </div>
+          <button type="button" class="btn ghost small" id="playbook-close">✕</button>
+        </div>
+        <div class="modal-body" style="font-size:13px;line-height:1.6;">
+          <div class="sp-card">
+            <strong>1. Uploading &amp; Syncing Attendance Data</strong>
+            <p class="muted" style="margin:4px 0 0;">
+              Click <strong>⚡ Upload workbook</strong> in the top-right to analyze any <code>.xlsx</code> or <code>.xlsm</code> file (<code>SEGER</code>, <code>SEI Voice</code>, <code>SEI Non-Voice</code>). Admins can also configure automated sync in <strong>Integrations → SharePoint folder</strong> or run <code>sync-onedrive.ps1</code> locally. Every upload is saved to the cloud so Team Leaders see the latest file automatically.
+            </p>
+          </div>
+          <div class="sp-card">
+            <strong>2. Reviewing &amp; Approving Exceptions</strong>
+            <p class="muted" style="margin:4px 0 0;">
+              Use <strong>Overview</strong> or <strong>Findings</strong> to filter by LOB, Team Leader, or issue type. Click <strong>✓</strong> to approve or <strong>✕</strong> to mark Not Approved—or check multiple rows to bulk approve/reject. Click any row to inspect the agent's Scheduled vs. Actual timeline in <strong>Agent Spotlight</strong>.
+            </p>
+          </div>
+          <div class="sp-card">
+            <strong>3. Feedback Centre (Teams &amp; Outlook)</strong>
+            <p class="muted" style="margin:4px 0 0;">
+              Open <strong>Feedback Centre</strong> to message agents directly. Click <strong>🔄 Sync Roster Emails</strong> to pull emails from SharePoint's <em>Samsung Agents Roster</em>, pick a template, and send via <strong>Teams</strong>, <strong>Outlook Web</strong>, or <strong>Mail App</strong>. Your signature automatically adapts to your name and role.
+            </p>
+          </div>
+          <div class="sp-card">
+            <strong>4. AI Assistant &amp; TL Access Control</strong>
+            <p class="muted" style="margin:4px 0 0;">
+              Use <strong>AI Assistant</strong> to ask natural-language questions about your data. Admins can manage TL accounts, passwords, assigned teams, and granular permissions under <strong>TL Users &amp; Permissions</strong> and share the short <code>/?tl=1</code> login link.
+            </p>
+          </div>
+          <div class="muted" style="text-align:center;font-size:12px;margin-top:4px;">
+            © 2026 Mohamed Abdelkhaleq — WFM Analyst
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js?v=18"></script>
   </body>
 </html>

@@ -937,6 +937,7 @@ async function analyzeWorkbook() {
     });
     state.analysis = data.analysis;
     applyApprovalsToAnalysis();
+    updatePersonalizedHeader();
     renderSummary();
     renderCategoryFilters();
     if (['approved', 'pending', 'all'].includes(state.activeTab)) renderCards();
@@ -1126,8 +1127,44 @@ function switchMainView(view) {
   $('#view-overview')?.classList.toggle('hidden', view !== 'overview');
   $('#view-feedback')?.classList.toggle('hidden', view !== 'feedback');
   $('#view-integrations')?.classList.toggle('hidden', view !== 'integrations');
+  $('#view-ai')?.classList.toggle('hidden', view !== 'ai');
+  $('#view-access')?.classList.toggle('hidden', view !== 'access');
   if (view === 'feedback') renderFeedbackView();
   if (view === 'integrations') renderIntegrationsView();
+  if (view === 'access') renderAccessPageTable();
+}
+
+function updatePersonalizedHeader() {
+  const hour = new Date().getHours();
+  const partOfDay = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const dateLabel = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase();
+  if ($('#greeting-date')) $('#greeting-date').textContent = dateLabel;
+
+  const user = state.currentUser;
+  const displayName = user ? (user.displayName || user.username) : 'Mohamed Abdelkhaleq';
+  const roleLabel = user ? (user.role || 'TL') : 'WFM Analyst';
+
+  let workspaceLabel = 'WFM Operations • All Teams';
+  if (user) {
+    const parts = [];
+    if (user.assignedLob) parts.push(user.assignedLob);
+    if (user.assignedTl) parts.push(user.assignedTl);
+    workspaceLabel = parts.length ? parts.join(' • ') : `${displayName}'s Team`;
+  } else if (state.selectedLobs.length === 1) {
+    workspaceLabel = state.selectedLobs[0];
+  } else if (state.selectedTls.length === 1) {
+    workspaceLabel = `${state.selectedTls[0]}'s Team`;
+  }
+
+  if ($('#greeting-title')) $('#greeting-title').textContent = `${partOfDay}, ${displayName}`;
+  if ($('#sidebar-workspace-name')) $('#sidebar-workspace-name').textContent = workspaceLabel;
+  if ($('#breadcrumb-workspace')) $('#breadcrumb-workspace').textContent = workspaceLabel;
+  if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = displayName;
+  if ($('#teams-status-badge')) $('#teams-status-badge').textContent = roleLabel;
+  if ($('#sidebar-avatar')) {
+    const initials = displayName.split(/\s+/).map(p => p[0] || '').join('').slice(0, 2).toUpperCase() || 'MA';
+    $('#sidebar-avatar').textContent = initials;
+  }
 }
 
 function initEvents() {
@@ -1163,6 +1200,14 @@ function initEvents() {
         switchMainView('integrations');
         return;
       }
+      if (target === 'ai') {
+        switchMainView('ai');
+        return;
+      }
+      if (target === 'access') {
+        loadAccessStore().then(() => { renderAccessPageTable(); switchMainView('access'); });
+        return;
+      }
 
       switchMainView('overview');
       if (target === 'overview') {
@@ -1182,6 +1227,49 @@ function initEvents() {
         document.querySelector('.tab-btn[data-tab="chat"]')?.click();
         $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
       }
+    });
+  });
+
+  $('#nav-playbook-btn')?.addEventListener('click', () => {
+    $('#sidebar')?.classList.remove('open');
+    $('#playbook-modal')?.classList.remove('hidden');
+  });
+  $('#playbook-close')?.addEventListener('click', () => $('#playbook-modal')?.classList.add('hidden'));
+
+  document.querySelectorAll('.tpl-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.tpl-pill').forEach(p => p.classList.toggle('active', p === pill));
+      const mode = pill.dataset.tplView;
+      if (mode === 'executive') {
+        $('#section-kpis')?.classList.remove('hidden');
+        $('#section-analytics')?.classList.remove('hidden');
+      } else if (mode === 'operations') {
+        document.querySelector('.tab-btn[data-tab="pending"]')?.click();
+        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
+      } else if (mode === 'teams') {
+        $('#section-breakdown')?.scrollIntoView({ behavior: 'smooth' });
+      } else if (mode === 'agent') {
+        $('#view-cards-btn')?.click();
+        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
+      }
+    });
+  });
+
+  const runAiHeroQuery = (q) => {
+    const query = String(q || '').trim();
+    if (!query) return;
+    $('#ai-hero-results-panel')?.classList.remove('hidden');
+    askBot(query, '#ai-hero-results', false);
+  };
+  $('#ai-hero-ask-btn')?.addEventListener('click', () => runAiHeroQuery($('#ai-hero-input')?.value));
+  $('#ai-hero-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') runAiHeroQuery($('#ai-hero-input')?.value);
+  });
+  document.querySelectorAll('.ai-hero-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const p = chip.dataset.prompt || '';
+      if ($('#ai-hero-input')) $('#ai-hero-input').value = p;
+      runAiHeroQuery(p);
     });
   });
 
@@ -1986,28 +2074,27 @@ function applyUserPermissions(user) {
 
   if (!user) {
     // Admin mode: no login required, full rights
-    if ($('#sidebar-avatar')) $('#sidebar-avatar').textContent = 'AD';
-    if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = 'Admin (No Login)';
     $('#nav-access-btn')?.classList.remove('hidden');
     $('#nav-integrations-btn')?.classList.remove('hidden');
+    $('#nav-configure-label')?.classList.remove('hidden');
     $('#warnings-bell-btn')?.classList.remove('hidden');
     $('#section-breakdown')?.classList.remove('hidden');
     $('#tl-logout-btn')?.classList.add('hidden');
+    updatePersonalizedHeader();
     return;
   }
 
   const p = user.permissions || {};
-  const roleLabel = user.role || 'TL';
-  if ($('#sidebar-avatar')) $('#sidebar-avatar').textContent = (user.displayName || user.username).slice(0, 2).toUpperCase();
-  if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = `${user.displayName || user.username} (${roleLabel})`;
   $('#nav-access-btn')?.classList.add('hidden');
   $('#nav-integrations-btn')?.classList.add('hidden');
+  $('#nav-configure-label')?.classList.add('hidden');
   $('#warnings-panel')?.classList.add('hidden');
   $('#warnings-bell-btn')?.classList.add('hidden');
   $('#tl-logout-btn')?.classList.remove('hidden');
 
   // Hide By LOB / By Team Leader breakdown unless user has unrestricted multi-LOB/TL access
   $('#section-breakdown')?.classList.toggle('hidden', !p.viewAllTls);
+  updatePersonalizedHeader();
 
   $('#section-kpis')?.classList.toggle('hidden', p.viewOverview === false);
   $('#section-analytics')?.classList.toggle('hidden', p.viewOverview === false);
@@ -2023,7 +2110,7 @@ function applyUserPermissions(user) {
 
   const allowChat = p.useAiChat !== false;
   document.querySelector('.nav-item[data-nav="search"]')?.classList.toggle('hidden', !allowChat);
-  document.querySelector('.nav-item[data-nav="chat"]')?.classList.toggle('hidden', !allowChat);
+  document.querySelector('.nav-item[data-nav="ai"]')?.classList.toggle('hidden', !allowChat);
   document.querySelector('.tab-btn[data-tab="search"]')?.classList.toggle('hidden', !allowChat);
   document.querySelector('.tab-btn[data-tab="chat"]')?.classList.toggle('hidden', !allowChat);
 
@@ -2081,6 +2168,42 @@ function renderAccessUsersList() {
   }).join('');
 }
 
+function renderAccessPageTable() {
+  const tbody = $('#access-page-tbody');
+  if (!tbody) return;
+  if (!accessStore.users.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:24px;">No users created yet. Click "+ Invite user" to add a TL or WFM user.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = accessStore.users.map((u, idx) => {
+    const isActive = u.active !== false;
+    const initials = (u.displayName || u.username).split(/\s+/).map(p => p[0] || '').join('').slice(0, 2).toUpperCase();
+    const lobScope = [u.assignedLob || '', u.assignedTl || ''].filter(Boolean).join(' • ') || 'All LOBs / TLs';
+    const approvalLabel = u.permissions?.viewAllTls ? 'Full review + approve' : 'Team review + approve';
+    return `
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div class="fc-avatar" style="background:var(--primary-light);color:var(--primary);">${escapeHtml(initials || 'TL')}</div>
+            <div>
+              <strong>${escapeHtml(u.displayName || u.username)}</strong>
+              <div class="muted" style="font-size:11px;">@${escapeHtml(u.username)}</div>
+            </div>
+          </div>
+        </td>
+        <td>${escapeHtml(u.role || 'TL')}</td>
+        <td>${escapeHtml(lobScope)}</td>
+        <td>${escapeHtml(approvalLabel)}</td>
+        <td><span class="badge ${isActive ? 'bg-green' : 'bg-red'}">${isActive ? 'Active' : 'Disabled'}</span></td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn secondary small acc-edit-user" data-index="${idx}">✏️ Edit</button>
+          <button type="button" class="btn ghost small acc-toggle-user" data-index="${idx}">${isActive ? 'Disable' : 'Enable'}</button>
+          <button type="button" class="btn ghost small acc-delete-user" data-index="${idx}">Delete</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
 async function syncHashedUsers(usersList) {
   const res = await apiFetch('/api/auth/hash-users', {
     method: 'POST',
@@ -2091,11 +2214,11 @@ async function syncHashedUsers(usersList) {
   accessStore.inviteToken = res.inviteToken || '';
   saveAccessStore();
   renderAccessUsersList();
+  renderAccessPageTable();
 }
 
 function initAccessControlEvents() {
-  $('#nav-access-btn')?.addEventListener('click', async () => {
-    $('#sidebar')?.classList.remove('open');
+  const openCreateModal = async () => {
     await loadAccessStore();
     renderAccessUsersList();
     $('#access-modal')?.classList.remove('hidden');
@@ -2113,6 +2236,17 @@ function initAccessControlEvents() {
         })
       }).catch(() => {});
     }
+  };
+
+  $('#access-open-create-btn')?.addEventListener('click', openCreateModal);
+  $('#access-page-copy-link')?.addEventListener('click', async () => {
+    const url = `${window.location.origin}/?tl=1`;
+    await copyText(url);
+    $('#copy-status').textContent = `✓ Copied short TL link: ${url}`;
+  });
+  $('#access-page-copy-env')?.addEventListener('click', async () => {
+    await copyText(accessStore.tlUsersJson || '[]');
+    $('#copy-status').textContent = '✓ Copied TL_USERS_JSON!';
   });
 
   $('#access-modal-close')?.addEventListener('click', () => $('#access-modal')?.classList.add('hidden'));
@@ -2191,6 +2325,7 @@ function initAccessControlEvents() {
       if ($('#perm-sendTeams')) $('#perm-sendTeams').checked = Boolean(p.sendTeams);
       if ($('#perm-manageTeamsSettings')) $('#perm-manageTeamsSettings').checked = Boolean(p.manageTeamsSettings);
       if ($('#acc-status')) $('#acc-status').textContent = `Editing "${u.username}" — update permissions and click Create / Update (leave password blank to keep current).`;
+      $('#access-modal')?.classList.remove('hidden');
       return;
     }
 
