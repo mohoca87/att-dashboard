@@ -126,11 +126,18 @@ function analyzeLogin(record) {
     actualMinutes !== scheduledMinutes;
 
   if ((diff === null || Math.round(diff) === 0) && timeDiffers) {
-    diff = actualMinutes - scheduledMinutes;
-    diffSource = "Calculated from Actual and Schedule";
-    warnings.push(
-      "Recorded login diff was blank or zero; difference calculated from Actual and Schedule.",
-    );
+    const calc = actualMinutes - scheduledMinutes;
+    if (Math.abs(Math.round(calc)) !== 1440) {
+      diff = calc;
+      diffSource = "Calculated from Actual and Schedule";
+      warnings.push(
+        "Recorded login diff was blank or zero; difference calculated from Actual and Schedule.",
+      );
+    }
+  }
+
+  if (diff !== null && Math.abs(Math.round(diff)) >= 1440) {
+    diff = null;
   }
 
   if (
@@ -210,11 +217,18 @@ function analyzeLogout(record) {
     actualMinutes !== scheduledMinutes;
 
   if ((diff === null || Math.round(diff) === 0) && timeDiffers) {
-    diff = actualMinutes - scheduledMinutes;
-    diffSource = "Calculated from Actual and Schedule";
-    warnings.push(
-      "Recorded logout diff was blank or zero; difference calculated from Actual and Schedule.",
-    );
+    const calc = actualMinutes - scheduledMinutes;
+    if (Math.abs(Math.round(calc)) !== 1440) {
+      diff = calc;
+      diffSource = "Calculated from Actual and Schedule";
+      warnings.push(
+        "Recorded logout diff was blank or zero; difference calculated from Actual and Schedule.",
+      );
+    }
+  }
+
+  if (diff !== null && Math.abs(Math.round(diff)) >= 1440) {
+    diff = null;
   }
 
   let classification = null;
@@ -448,7 +462,32 @@ function analyzeAdditional(record, existingTimeFindings) {
     );
   }
 
-  if (isMeaningfulLeaveValue(record.additionalRaw.approvedLeave)) {
+  const unapprovedLeaveRegex = /\b(unpaid\s*holiday|unpaid\s*sick|unpaid\s*leave|unapproved\s*leave|absent|no\s*show|ncns|awol)\b/i;
+  const approvedLeaveRegex = /\b(holiday|sick(\s*leave)?|annual\s*leave|paid\s*leave|medical\s*leave|pto|vacation|bereavement|maternity|paternity)\b/i;
+
+  const leaveSources = [
+    record.status,
+    record.staffed?.vsRaw,
+    record.times?.loginActualDisplay,
+    record.times?.logoutActualDisplay,
+    record.comments,
+    record.wfmComments,
+  ]
+    .map((v) => normalizeText(v))
+    .filter(Boolean)
+    .join(" | ");
+
+  const hasExplicitApprovedLeave = isMeaningfulLeaveValue(record.additionalRaw.approvedLeave);
+  const hasExplicitUnapprovedLeave = isMeaningfulLeaveValue(record.additionalRaw.unapprovedLeave);
+
+  const inferredUnapprovedMatch = !hasExplicitUnapprovedLeave ? leaveSources.match(unapprovedLeaveRegex) : null;
+  const inferredApprovedMatch =
+    !hasExplicitApprovedLeave && !inferredUnapprovedMatch ? leaveSources.match(approvedLeaveRegex) : null;
+
+  if (hasExplicitApprovedLeave || inferredApprovedMatch) {
+    const leaveText = hasExplicitApprovedLeave
+      ? normalizeText(record.additionalRaw.approvedLeave)
+      : inferredApprovedMatch[0];
     findings.push(
       createFinding(record, {
         category: "approved_leave",
@@ -458,14 +497,17 @@ function analyzeAdditional(record, existingTimeFindings) {
         requiresApproval: false,
         approved: true,
         approvalStatus: "Yes",
-        diffDisplay: normalizeText(record.additionalRaw.approvedLeave),
+        diffDisplay: leaveText,
         action:
-          "Approved leave is present. Ensure the leave type and documentation are visible in payroll/WFM.",
+          "Approved leave/holiday/sick is present. Ensure the leave type and documentation are visible in payroll/WFM.",
       }),
     );
   }
 
-  if (isMeaningfulLeaveValue(record.additionalRaw.unapprovedLeave)) {
+  if (hasExplicitUnapprovedLeave || inferredUnapprovedMatch) {
+    const leaveText = hasExplicitUnapprovedLeave
+      ? normalizeText(record.additionalRaw.unapprovedLeave)
+      : inferredUnapprovedMatch[0];
     findings.push(
       createFinding(record, {
         category: "unapproved_leave",
@@ -475,9 +517,9 @@ function analyzeAdditional(record, existingTimeFindings) {
         requiresApproval: true,
         approved: false,
         approvalStatus: "No",
-        diffDisplay: normalizeText(record.additionalRaw.unapprovedLeave),
+        diffDisplay: leaveText,
         action:
-          "Obtain clarification or supporting documentation for the unapproved leave.",
+          "Obtain clarification or supporting documentation for the unapproved/unpaid leave or absence.",
       }),
     );
   }

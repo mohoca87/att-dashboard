@@ -63,51 +63,49 @@ function initTheme() {
   });
 }
 
-/* ---------- Collapsible Upload Details ---------- */
-function toggleUploadDetails() {
-  const panel = $('#warnings-panel');
-  if (!panel) return;
-  const isOpen = panel.classList.toggle('open');
-  const toggle = $('#warnings-toggle');
-  const label = $('#warnings-toggle-label');
-  if (toggle) toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-  if (label) label.textContent = isOpen ? 'Hide upload details' : 'Show upload details';
-}
+/* ---------- Notifications & Upload Details (Bell Modal) ---------- */
+function updateNotifReadUI(warningsCount = null) {
+  const isRead = localStorage.getItem('sei-notif-read') === 'true';
+  const badge = $('#notif-read-badge');
+  const btn = $('#notif-mark-read-btn');
+  const bellCount = $('#warnings-count');
 
-function openUploadDetails() {
-  const panel = $('#warnings-panel');
-  const toggle = $('#warnings-toggle');
-  const label = $('#warnings-toggle-label');
-  if (panel) panel.classList.add('open');
-  if (toggle) toggle.setAttribute('aria-expanded', 'true');
-  if (label) label.textContent = 'Hide upload details';
+  if (badge) {
+    badge.textContent = isRead ? 'Read' : 'Unread';
+    badge.className = `badge ${isRead ? 'bg-green' : 'bg-orange'}`;
+  }
+  if (btn) {
+    btn.textContent = isRead ? '↺ Mark as Unread' : '✓ Mark as Read';
+  }
+  if (bellCount) {
+    if (warningsCount !== null) bellCount.dataset.count = String(warningsCount);
+    const total = Number(bellCount.dataset.count || 0);
+    bellCount.textContent = String(total);
+    bellCount.classList.toggle('hidden', isRead || total === 0);
+  }
 }
 
 function setUploadStatus(text) {
-  if (state.currentUser) return; // Upload details banner is Admin-only
-  const panel = $('#warnings-panel');
+  if (state.currentUser) return;
   const status = $('#file-status');
-  if (panel) panel.classList.remove('hidden');
   if (status) status.textContent = text;
-  openUploadDetails();
+  localStorage.setItem('sei-notif-read', 'false');
+  updateNotifReadUI();
 }
 
 function renderWarnings(warnings = []) {
-  const panel = $('#warnings-panel');
   const container = $('#warnings');
-  const countBadge = $('#warnings-count');
-  if (!panel || !container) return;
+  if (!container) return;
   if (state.currentUser) {
-    panel.classList.add('hidden');
     $('#warnings-bell-btn')?.classList.add('hidden');
     return;
   }
-  if (countBadge) {
-    countBadge.textContent = String(warnings.length);
-    countBadge.classList.toggle('hidden', warnings.length === 0);
+  localStorage.setItem('sei-notif-read', 'false');
+  updateNotifReadUI(warnings.length);
+  if (!warnings.length) {
+    container.innerHTML = '<div class="muted" style="font-size:12px;">No warnings for this upload.</div>';
+    return;
   }
-  if (!warnings.length) { container.innerHTML = ''; return; }
-  panel.classList.remove('hidden');
   container.innerHTML = warnings.map(w => `<div class="warning-item">${escapeHtml(w)}</div>`).join('');
 }
 
@@ -158,6 +156,13 @@ function renderLobs() {
     label.appendChild(document.createTextNode(lob));
     container.appendChild(label);
   }
+  if ($('#sidebar-lob-label')) {
+    $('#sidebar-lob-label').textContent = state.selectedLobs.length === 0
+      ? 'All LOBs'
+      : state.selectedLobs.length === 1
+        ? state.selectedLobs[0]
+        : `${state.selectedLobs.length} LOBs selected`;
+  }
 }
 
 function renderTls() {
@@ -194,6 +199,13 @@ function renderTls() {
     label.appendChild(checkbox);
     label.appendChild(document.createTextNode(tl));
     container.appendChild(label);
+  }
+  if ($('#sidebar-tl-label')) {
+    $('#sidebar-tl-label').textContent = state.selectedTls.length === 0
+      ? 'All TLs'
+      : state.selectedTls.length === 1
+        ? state.selectedTls[0]
+        : `${state.selectedTls.length} TLs selected`;
   }
 }
 
@@ -1125,6 +1137,8 @@ function initTabs() {
 
 function switchMainView(view) {
   $('#view-overview')?.classList.toggle('hidden', view !== 'overview');
+  $('#view-findings')?.classList.toggle('hidden', view !== 'findings');
+  $('#view-breakdown')?.classList.toggle('hidden', view !== 'breakdown');
   $('#view-feedback')?.classList.toggle('hidden', view !== 'feedback');
   $('#view-integrations')?.classList.toggle('hidden', view !== 'integrations');
   $('#view-ai')?.classList.toggle('hidden', view !== 'ai');
@@ -1132,6 +1146,7 @@ function switchMainView(view) {
   if (view === 'feedback') renderFeedbackView();
   if (view === 'integrations') renderIntegrationsView();
   if (view === 'access') renderAccessPageTable();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function updatePersonalizedHeader() {
@@ -1168,21 +1183,36 @@ function updatePersonalizedHeader() {
 }
 
 function initEvents() {
-  const warningsToggle = $('#warnings-toggle');
-  if (warningsToggle) warningsToggle.addEventListener('click', toggleUploadDetails);
-
   $('#warnings-bell-btn')?.addEventListener('click', () => {
-    $('#warnings-panel')?.classList.remove('hidden');
-    toggleUploadDetails();
+    updateNotifReadUI();
+    $('#notifications-modal')?.classList.remove('hidden');
+  });
+  $('#notif-modal-close')?.addEventListener('click', () => $('#notifications-modal')?.classList.add('hidden'));
+  $('#notif-mark-read-btn')?.addEventListener('click', () => {
+    const next = localStorage.getItem('sei-notif-read') !== 'true';
+    localStorage.setItem('sei-notif-read', String(next));
+    updateNotifReadUI();
+  });
+
+  $('#sidebar-lob-dropdown-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('#sidebar-tl-menu')?.classList.add('hidden');
+    $('#sidebar-lob-menu')?.classList.toggle('hidden');
+  });
+  $('#sidebar-tl-dropdown-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('#sidebar-lob-menu')?.classList.add('hidden');
+    $('#sidebar-tl-menu')?.classList.toggle('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.sidebar-multi-wrap')) {
+      $('#sidebar-lob-menu')?.classList.add('hidden');
+      $('#sidebar-tl-menu')?.classList.add('hidden');
+    }
   });
 
   $('#mobile-menu-btn')?.addEventListener('click', () => {
     $('#sidebar')?.classList.toggle('open');
-  });
-
-  $('#topbar-feedback-btn')?.addEventListener('click', () => {
-    document.querySelectorAll('.sidebar-nav .nav-item[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === 'feedback'));
-    switchMainView('feedback');
   });
 
   document.querySelectorAll('.sidebar-nav .nav-item[data-nav]').forEach(btn => {
@@ -1208,25 +1238,33 @@ function initEvents() {
         loadAccessStore().then(() => { renderAccessPageTable(); switchMainView('access'); });
         return;
       }
+      if (target === 'reports') {
+        switchMainView('breakdown');
+        return;
+      }
+      if (target === 'findings') {
+        if ($('#findings-breadcrumb')) $('#findings-breadcrumb').textContent = 'Findings';
+        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Attendance Findings';
+        switchMainView('findings');
+        document.querySelector('.tab-btn[data-tab="all"]')?.click();
+        return;
+      }
+      if (target === 'approvals') {
+        if ($('#findings-breadcrumb')) $('#findings-breadcrumb').textContent = 'Approvals';
+        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Approvals Queue';
+        switchMainView('findings');
+        document.querySelector('.tab-btn[data-tab="pending"]')?.click();
+        return;
+      }
+      if (target === 'search') {
+        if ($('#findings-breadcrumb')) $('#findings-breadcrumb').textContent = 'Agent Search';
+        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Agent Search';
+        switchMainView('findings');
+        document.querySelector('.tab-btn[data-tab="search"]')?.click();
+        return;
+      }
 
       switchMainView('overview');
-      if (target === 'overview') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (target === 'findings') {
-        document.querySelector('.tab-btn[data-tab="all"]')?.click();
-        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
-      } else if (target === 'approvals') {
-        document.querySelector('.tab-btn[data-tab="pending"]')?.click();
-        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
-      } else if (target === 'reports') {
-        $('#section-breakdown')?.scrollIntoView({ behavior: 'smooth' });
-      } else if (target === 'search') {
-        document.querySelector('.tab-btn[data-tab="search"]')?.click();
-        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
-      } else if (target === 'chat') {
-        document.querySelector('.tab-btn[data-tab="chat"]')?.click();
-        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
-      }
     });
   });
 
@@ -1241,16 +1279,14 @@ function initEvents() {
       document.querySelectorAll('.tpl-pill').forEach(p => p.classList.toggle('active', p === pill));
       const mode = pill.dataset.tplView;
       if (mode === 'executive') {
-        $('#section-kpis')?.classList.remove('hidden');
-        $('#section-analytics')?.classList.remove('hidden');
+        switchMainView('overview');
       } else if (mode === 'operations') {
-        document.querySelector('.tab-btn[data-tab="pending"]')?.click();
-        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
+        document.querySelector('.nav-item[data-nav="approvals"]')?.click();
       } else if (mode === 'teams') {
-        $('#section-breakdown')?.scrollIntoView({ behavior: 'smooth' });
+        document.querySelector('.nav-item[data-nav="reports"]')?.click();
       } else if (mode === 'agent') {
+        document.querySelector('.nav-item[data-nav="findings"]')?.click();
         $('#view-cards-btn')?.click();
-        $('#section-workspace')?.scrollIntoView({ behavior: 'smooth' });
       }
     });
   });
@@ -2094,6 +2130,9 @@ function applyUserPermissions(user) {
 
   // Hide By LOB / By Team Leader breakdown unless user has unrestricted multi-LOB/TL access
   $('#section-breakdown')?.classList.toggle('hidden', !p.viewAllTls);
+  document.querySelector('.nav-item[data-nav="reports"]')?.classList.toggle('hidden', !p.viewAllTls);
+  $('#sidebar-tl-dropdown-btn')?.closest('.sidebar-multi-wrap')?.classList.toggle('hidden', !p.viewAllTls && Boolean(user.assignedTl));
+  $('#sidebar-lob-dropdown-btn')?.closest('.sidebar-multi-wrap')?.classList.toggle('hidden', Boolean(user.assignedLob));
   updatePersonalizedHeader();
 
   $('#section-kpis')?.classList.toggle('hidden', p.viewOverview === false);

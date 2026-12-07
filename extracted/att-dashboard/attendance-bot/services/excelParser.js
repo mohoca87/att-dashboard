@@ -8,7 +8,16 @@ const {
   parseNumber,
 } = require("./timeConverter");
 
-const AUTHORIZED_SHEETS = ["SEGER", "SEI Voice", "SEI Non-Voice"];
+const AUTHORIZED_SHEETS = [
+  "SESA",
+  "SEP",
+  "SEROM+SEBG",
+  "SEH",
+  "SEGR",
+  "SEAD",
+  "SEI Voice",
+  "SEI Non-Voice",
+];
 
 function normalizeSheetName(name) {
   return normalizeText(name).replace(/\s+/g, " ").toLowerCase();
@@ -851,8 +860,15 @@ function parseWorkbook(buffer) {
     );
   }
 
-  // Read every worksheet in the uploaded workbook.
+  // Only read authorized worksheets and skip all others (e.g. B2B, Summary, etc.)
+  const authorizedSet = new Set(AUTHORIZED_SHEETS.map(normalizeSheetName));
+
   for (const sheetName of workbook.SheetNames) {
+    if (!authorizedSet.has(normalizeSheetName(sheetName))) {
+      skippedSheets.push(sheetName);
+      continue;
+    }
+
     const worksheet = workbook.Sheets[sheetName];
 
     try {

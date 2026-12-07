@@ -203,6 +203,11 @@ function parseDiffMinutes(value, cell = null, options = {}) {
     minutes = num * 1440;
   }
 
+  // Ignore full-day (±1440 min) Excel formula wrap artifacts when no real diff exists
+  if (Math.abs(Math.round(minutes)) === 1440) {
+    return null;
+  }
+
   return Math.round(minutes * 100) / 100;
 }
 

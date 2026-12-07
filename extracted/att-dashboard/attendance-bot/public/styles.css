@@ -2092,3 +2092,70 @@ main.dashboard-main {
   font-size: 14px;
   outline: none;
 }
+
+/* =========================================
+   SIDEBAR MULTI-SELECT LOB & TL DROPDOWNS
+   ========================================= */
+.sidebar-multi-wrap {
+  position: relative;
+}
+
+.sidebar-multi-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #131c31;
+  border: 1px solid #1e293b;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sidebar-multi-btn:hover {
+  border-color: #6366f1;
+}
+
+.sidebar-multi-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  z-index: 150;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+}
+
+.sidebar-multi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-multi-list .lob-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  color: #cbd5e1;
+  font-size: 12px;
+  cursor: pointer;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.sidebar-multi-list .lob-item:hover {
+  background: #1e293b;
+}
