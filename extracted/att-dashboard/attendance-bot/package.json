@@ -1,7 +1,7 @@
 {
-  "name": "sei-attendance-analysis-bot",
+  "name": "samsung-attendance-bot",
   "version": "1.0.0",
-  "description": "Attendance analysis bot for SEI Voice, SEI Non-Voice, and SEGER worksheets",
+  "description": "Attendance analysis bot for Samsung WFM worksheets",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

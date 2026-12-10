@@ -37,6 +37,7 @@ const {
   downloadLatestSharePointFile,
   fetchRosterEmails
 } = require('./services/sharepointConnector');
+const chatStore = require('./services/chatStore');
 
 const app = express();
 
@@ -633,7 +634,7 @@ app.get('/api/sharepoint/roster', async (req, res) => {
 
 app.post('/api/sharepoint/roster', async (req, res) => {
   try {
-    const { siteUrl, listName = 'Samsung Agents Roster', graphToken, roster: manualRoster } = req.body || {};
+    const { siteUrl, listName = 'Samsung Agents Roster', graphToken, roster: manualRoster, auto = false } = req.body || {};
     if (manualRoster && typeof manualRoster === 'object') {
       const existing = await loadRosterEmails();
       const merged = { ...existing };
@@ -643,20 +644,51 @@ app.post('/api/sharepoint/roster', async (req, res) => {
         }
       }
       await saveRosterEmails(merged);
-      return res.json({ ok: true, count: Object.keys(merged).length, roster: merged });
+      return res.json({ ok: true, count: Object.keys(merged).length, roster: merged, source: 'Manual' });
     }
 
     const sp = await loadSharePointState();
+    const token = String(graphToken || sp.config?.graphToken || process.env.MS_GRAPH_TOKEN || '').trim();
+    const existing = await loadRosterEmails();
+
+    if (!token) {
+      if (auto) {
+        return res.json({
+          ok: true,
+          count: Object.keys(existing).length,
+          roster: existing,
+          source: 'cache',
+          warning: 'No Microsoft Graph token configured. Showing the last saved roster. Add MS_GRAPH_TOKEN on the server to sync live from SharePoint.'
+        });
+      }
+      throw new Error('A Microsoft Graph token is required. Add MS_GRAPH_TOKEN to the server environment or paste one in Integrations → Samsung Agents Roster.');
+    }
+
     const result = await fetchRosterEmails({
       siteUrl: siteUrl || sp.config?.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME',
       listName,
-      graphToken: graphToken || sp.config?.graphToken || ''
+      graphToken: token
     });
-    const existing = await loadRosterEmails();
     const merged = { ...existing, ...result.roster };
     await saveRosterEmails(merged);
-    return res.json({ ok: true, count: Object.keys(merged).length, roster: merged });
+    return res.json({
+      ok: true,
+      count: Object.keys(merged).length,
+      roster: merged,
+      source: 'SharePoint',
+      syncedAt: new Date().toISOString()
+    });
   } catch (error) {
+    if (req.body?.auto) {
+      const existing = await loadRosterEmails().catch(() => ({}));
+      return res.json({
+        ok: true,
+        count: Object.keys(existing).length,
+        roster: existing,
+        source: 'cache',
+        warning: error.message
+      });
+    }
     return res.status(400).json({ error: error.message });
   }
 });
@@ -672,22 +704,433 @@ app.get('/api/findings/approvals', async (req, res) => {
 
 app.post('/api/findings/approval', async (req, res) => {
   try {
-    const { keys = [], approved = true, by = 'Admin' } = req.body || {};
+    const { keys = [], approved = true, by = 'Admin', role = 'WFM', decision } = req.body || {};
     if (!Array.isArray(keys) || !keys.length) {
       return res.status(400).json({ error: 'No finding keys provided.' });
     }
+    const finalDecision = decision === 'reject' || decision === 'approve'
+      ? decision
+      : (approved ? 'approve' : 'reject');
+    const isTl = String(role).toUpperCase() === 'TL';
     const approvals = await loadApprovals();
     const at = new Date().toISOString();
+
     for (const key of keys) {
-      approvals[key] = {
-        approved: Boolean(approved),
-        approvalStatus: approved ? 'Yes' : 'No',
-        by,
-        at
-      };
+      const current = approvals[key] || {};
+      if (isTl) {
+        const next = {
+          ...current,
+          tlDecision: finalDecision,
+          tlBy: by,
+          tlAt: at,
+          stage: 'wfm_pending',
+          approvalStatus: 'Pending WFM',
+          approved: false,
+          by,
+          at
+        };
+        // A fresh TL decision sends the case back for WFM review.
+        delete next.wfmDecision;
+        delete next.wfmBy;
+        delete next.wfmAt;
+        approvals[key] = next;
+      } else {
+        approvals[key] = {
+          ...current,
+          wfmDecision: finalDecision,
+          wfmBy: by,
+          wfmAt: at,
+          stage: 'final',
+          approvalStatus: finalDecision === 'approve' ? 'Yes' : 'No',
+          approved: finalDecision === 'approve',
+          by,
+          at
+        };
+      }
     }
     await saveApprovals(approvals);
-    return res.json({ ok: true, approvals });
+    return res.json({ ok: true, approvals, stage: isTl ? 'wfm_pending' : 'final' });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+/* ---------- Team chat ---------- */
+app.get('/api/chat/threads', (req, res) => {
+  try {
+    const user = req.query.user || '';
+    return res.json({ ok: true, threads: chatStore.listThreads(user) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/chat/messages', (req, res) => {
+  try {
+    const { threadId, user = '' } = req.query;
+    if (!threadId) return res.status(400).json({ error: 'threadId is required.' });
+    const thread = chatStore.getThread(threadId);
+    if (!thread) return res.status(404).json({ error: 'Conversation not found.' });
+    chatStore.markRead(threadId, user);
+    return res.json({ ok: true, thread, messages: chatStore.getMessages(threadId, user) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/chat/thread', (req, res) => {
+  try {
+    const thread = chatStore.ensureThread(req.body || {});
+    return res.json({ ok: true, thread });
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/api/chat/message', (req, res) => {
+  try {
+    const message = chatStore.addMessage(req.body || {});
+    return res.json({ ok: true, message });
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/api/chat/read', (req, res) => {
+  try {
+    const { threadId, user = '' } = req.body || {};
+    chatStore.markRead(threadId, user);
+    return res.json({ ok: true, unread: chatStore.unreadCount(user) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/chat/updates', (req, res) => {
+  try {
+    const { user = '', since = '' } = req.query;
+    const result = chatStore.updatesSince(user, since);
+    return res.json({ ok: true, messages: result.messages, threads: result.threads, unread: chatStore.unreadCount(user) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+/* ---------- Reports ---------- */
+function findingKeyOf(finding) {
+  return `${finding.sheet}::${finding.row}::${finding.category}`;
+}
+
+function sheetFromRows(name, rows) {
+  return { name, rows };
+}
+
+function buildReportSheets(reportType, context) {
+  const { records = [], fileName = '', reportDate = '', approvals = {}, roster = {} } = context;
+  const analysis = records.length ? analyzeAttendance(records, [], []) : null;
+  const findings = analysis?.findings || [];
+
+  if (reportType === 'template') {
+    const header = [
+      'Subsidiary', 'LOB', 'HR ID', 'Team Leader', 'Agent Name', 'Agent ID', 'Sprinklr User', 'Status',
+      'Actual (h)', 'Schedule (h)', 'VS (h)', 'Log IN Actual', 'Log IN Schedule', 'Log IN Diff (min)',
+      'Log OUT Actual', 'Log OUT Schedule', 'Log OUT Diff (min)', 'Approved Log IN?', 'Approved Log OUT?',
+      'Comments', 'WFM Comments'
+    ];
+    return [sheetFromRows('Template', [
+      header.reduce((row, key) => ({ ...row, [key]: key }), {}),
+      {
+        Subsidiary: 'Samsung', LOB: 'Samsung Voice', 'HR ID': 'H1001', 'Team Leader': 'Elena Popescu',
+        'Agent Name': 'Sample Agent', 'Agent ID': 'A1001', 'Sprinklr User': 'sample.agent', Status: 'Active',
+        'Actual (h)': 7.5, 'Schedule (h)': 8, 'VS (h)': -0.5, 'Log IN Actual': '09:12', 'Log IN Schedule': '09:00',
+        'Log IN Diff (min)': 12, 'Log OUT Actual': '20:00', 'Log OUT Schedule': '20:00', 'Log OUT Diff (min)': 0,
+        'Approved Log IN?': 'No', 'Approved Log OUT?': 'Yes', Comments: 'Traffic delay', 'WFM Comments': 'Pending TL review'
+      },
+      {
+        Subsidiary: 'Samsung', LOB: 'Samsung Digital', 'HR ID': 'H1002', 'Team Leader': 'Marcus Vance',
+        'Agent Name': 'Second Agent', 'Agent ID': 'A1002', 'Sprinklr User': 'second.agent', Status: 'Active',
+        'Actual (h)': 8.4, 'Schedule (h)': 8, 'VS (h)': 0.4, 'Log IN Actual': '09:00', 'Log IN Schedule': '09:00',
+        'Log IN Diff (min)': 0, 'Log OUT Actual': '20:24', 'Log OUT Schedule': '20:00', 'Log OUT Diff (min)': 24,
+        'Approved Log IN?': 'Yes', 'Approved Log OUT?': 'Yes', Comments: 'Handled escalation', 'WFM Comments': 'Approved OT'
+      }
+    ])];
+  }
+
+  if (reportType === 'roster') {
+    const rows = Object.entries(roster).map(([name, email]) => ({ 'Agent Name': name, Email: email }));
+    return [sheetFromRows('Roster', rows)];
+  }
+
+  if (!analysis) {
+    throw new Error('Upload an attendance workbook before generating this report.');
+  }
+
+  if (reportType === 'exceptions') {
+    const rows = findings.map((f) => {
+      const ov = approvals[findingKeyOf(f)] || {};
+      return {
+        'Report Date': reportDate || '',
+        'Source File': fileName || '',
+        'Agent Name': f.agentName,
+        'Agent ID': f.agentId,
+        'HR ID': f.hrId,
+        LOB: f.lob,
+        'Team Leader': f.tl,
+        Issue: f.issue,
+        Category: f.category,
+        Scheduled: f.scheduled,
+        Actual: f.actual,
+        Variance: f.diffDisplay,
+        Severity: f.severity,
+        'Approval Status': ov.approvalStatus || f.approvalStatus,
+        'Approval Stage': ov.stage || '',
+        'TL Decision': ov.tlDecision || '',
+        'WFM Decision': ov.wfmDecision || '',
+        Comments: f.comments,
+        'WFM Comments': f.wfmComments,
+        'Recommended Action': f.action
+      };
+    });
+    return [sheetFromRows('Exceptions', rows)];
+  }
+
+  if (reportType === 'daily') {
+    const summary = analysis.summary || {};
+    const lobRows = (summary.byLob || []).map((r) => ({
+      Group: 'LOB', Name: r.lob, Agents: r.agents, Exceptions: r.exceptions,
+      Approved: r.approvedExceptions, Pending: r.pendingReview, 'Late IN': r.lateIn,
+      'Early OUT': r.earlyOut, Overtime: r.overtime, 'Staffed Var.': r.staffedVariance,
+      Breaks: r.lateBreaks || 0, Outage: r.outage || 0
+    }));
+    const tlRows = (summary.byTl || []).map((r) => ({
+      Group: 'Team Leader', Name: r.tl, Agents: r.agents, Exceptions: r.exceptions,
+      Approved: r.approvedExceptions, Pending: r.pendingReview, 'Late IN': r.lateIn,
+      'Early OUT': r.earlyOut, Overtime: r.overtime, 'Staffed Var.': r.staffedVariance,
+      Breaks: r.lateBreaks || 0, Outage: r.outage || 0
+    }));
+    return [
+      sheetFromRows('Daily Summary', [...lobRows, ...tlRows]),
+      sheetFromRows('LOB Totals', lobRows),
+      sheetFromRows('TL Totals', tlRows)
+    ];
+  }
+
+  if (reportType === 'agent-risk') {
+    const map = new Map();
+    for (const f of findings) {
+      const key = f.agentName || 'Unknown';
+      if (!map.has(key)) {
+        map.set(key, { agent: key, id: f.agentId, lob: f.lob, tl: f.tl, lateIn: 0, earlyOut: 0, overtime: 0, breaks: 0, outage: 0, total: 0, minutes: 0 });
+      }
+      const row = map.get(key);
+      row.total += 1;
+      row.minutes += Math.abs(f.diffMinutes || 0);
+      if (['late_in', 'early_in'].includes(f.category)) row.lateIn += 1;
+      else if (['early_out', 'early_out_extra'].includes(f.category)) row.earlyOut += 1;
+      else if (f.category === 'overtime') row.overtime += 1;
+      else if (f.category === 'late_breaks') row.breaks += 1;
+      else if (String(f.category).startsWith('outage')) row.outage += 1;
+    }
+    const rows = [...map.values()]
+      .map((r) => ({ ...r, score: r.lateIn * 3 + r.earlyOut * 2 + r.outage * 3 + r.breaks * 1.5 + r.overtime * 0.5 }))
+      .sort((a, b) => b.score - a.score)
+      .map((r) => ({
+        Agent: r.agent, 'Agent ID': r.id, LOB: r.lob, 'Team Leader': r.tl,
+        'Late IN': r.lateIn, 'Early OUT': r.earlyOut, Overtime: r.overtime,
+        Breaks: r.breaks, Outage: r.outage, 'Total Findings': r.total,
+        'Total Variance (min)': Math.round(r.minutes), 'Risk Score': Math.round(r.score * 10) / 10,
+        'Recommended Action': r.lateIn >= 3 ? 'Formal lateness conversation' : r.outage >= 1 ? 'Verify outage tickets' : r.breaks >= 2 ? 'Review break compliance' : 'Coach and monitor'
+      }));
+    return [sheetFromRows('Agent Risk', rows)];
+  }
+
+  if (reportType === 'approval-audit') {
+    const rows = Object.entries(approvals).map(([key, ov]) => {
+      const [sheet, row, category] = String(key).split('::');
+      return {
+        'Finding Key': key, Sheet: sheet, Row: row, Category: category,
+        'TL Decision': ov.tlDecision || '—', 'TL By': ov.tlBy || '—', 'TL At': ov.tlAt || '—',
+        'WFM Decision': ov.wfmDecision || '—', 'WFM By': ov.wfmBy || '—', 'WFM At': ov.wfmAt || '—',
+        'Final Status': ov.approvalStatus || (ov.approved ? 'Yes' : 'No'),
+        Stage: ov.stage || 'final'
+      };
+    });
+    return [sheetFromRows('Approval Audit', rows)];
+  }
+
+  throw new Error('Unknown report type.');
+}
+
+app.post('/api/reports', async (req, res) => {
+  try {
+    const {
+      reportType = 'exceptions', format = 'xlsx', uploadId, records: bodyRecords,
+      fileName = '', reportDate = ''
+    } = req.body || {};
+    const session = resolveSessionData(req.body || {}) || await loadLatestUpload() || {};
+    const records = Array.isArray(bodyRecords) && bodyRecords.length ? bodyRecords : (session.records || []);
+    const context = {
+      records,
+      fileName: fileName || session.fileName || '',
+      reportDate: reportDate || session.reportDate || '',
+      approvals: await loadApprovals(),
+      roster: await loadRosterEmails()
+    };
+    const sheets = buildReportSheets(reportType, context);
+
+    if (format === 'csv') {
+      const first = sheets[0];
+      const worksheet = XLSX.utils.json_to_sheet(first.rows.length ? first.rows : [{ Message: 'No rows' }]);
+      const csv = XLSX.utils.sheet_to_csv(worksheet);
+      const name = `samsung-${reportType}-${(context.reportDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9A-Za-z-]+/g, '-')}.csv`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+      return res.send(csv);
+    }
+
+    const workbook = XLSX.utils.book_new();
+    for (const sheet of sheets) {
+      const worksheet = XLSX.utils.json_to_sheet(sheet.rows.length ? sheet.rows : [{ Message: 'No rows' }]);
+      const safeName = String(sheet.name).slice(0, 31);
+      XLSX.utils.book_append_sheet(workbook, worksheet, safeName);
+    }
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    const name = `samsung-${reportType}-${(context.reportDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9A-Za-z-]+/g, '-')}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    return res.send(buffer);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+/* ---------- Trends ---------- */
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function parseMonthKey(value) {
+  const raw = String(value || '').trim();
+  const match = raw.match(/^(\d{4})-(\d{2})$/);
+  if (match) return { year: Number(match[1]), month: Number(match[2]) };
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() + 1 };
+}
+
+function monthSequence(endKey, count) {
+  const { year, month } = parseMonthKey(endKey);
+  const list = [];
+  const total = Math.max(1, Math.min(12, Number(count) || 6));
+  for (let offset = total - 1; offset >= 0; offset -= 1) {
+    const date = new Date(year, month - 1 - offset, 1);
+    list.push({
+      year: date.getFullYear(),
+      month: date.getMonth() + 1,
+      key: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`,
+      label: `${MONTH_NAMES[date.getMonth()]} ${String(date.getFullYear()).slice(2)}`
+    });
+  }
+  return list;
+}
+
+function monthFolderPath(rootFolder, year, month) {
+  const root = String(rootFolder || '/')
+    .replace(/\/\d{4}\/[^/]+\/?$/, '')
+    .replace(/\/+$/, '');
+  return `${root}/${year}/${String(month).padStart(2, '0')} ${MONTH_NAMES[month - 1]}`;
+}
+
+function pickLobRow(analysis, lob) {
+  const rows = analysis?.summary?.byLob || [];
+  if (!lob) {
+    return rows.reduce((acc, row) => ({
+      agents: acc.agents + (row.agents || 0),
+      exceptions: acc.exceptions + (row.exceptions || 0),
+      lateIn: acc.lateIn + (row.lateIn || 0),
+      earlyOut: acc.earlyOut + (row.earlyOut || 0),
+      overtime: acc.overtime + (row.overtime || 0),
+      staffedVariance: acc.staffedVariance + (row.staffedVariance || 0),
+      lateBreaks: acc.lateBreaks + (row.lateBreaks || 0),
+      outage: acc.outage + (row.outage || 0),
+      approvedExceptions: acc.approvedExceptions + (row.approvedExceptions || 0),
+      pendingReview: acc.pendingReview + (row.pendingReview || 0)
+    }), { agents: 0, exceptions: 0, lateIn: 0, earlyOut: 0, overtime: 0, staffedVariance: 0, lateBreaks: 0, outage: 0, approvedExceptions: 0, pendingReview: 0 });
+  }
+  const wanted = String(lob).toLowerCase();
+  return rows.find((row) => String(row.lob || '').toLowerCase() === wanted)
+    || rows.find((row) => String(row.lob || '').toLowerCase().includes(wanted))
+    || null;
+}
+
+app.post('/api/trends', async (req, res) => {
+  try {
+    const { lob = '', month = '', range = 6, uploadId, records: bodyRecords } = req.body || {};
+    const months = monthSequence(month, range);
+    const sp = await loadSharePointState();
+    const token = String(process.env.MS_GRAPH_TOKEN || sp.config?.graphToken || '').trim();
+    const siteUrl = sp.config?.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME';
+    const rootFolder = sp.config?.folderPath || '/Samsung/WFM/Attendance WFM/2026/12 Dec';
+    const filePattern = sp.config?.filePattern || 'Samsung Attendance *.xlsm';
+
+    if (token) {
+      const series = [];
+      const errors = [];
+      for (const item of months) {
+        try {
+          const folderPath = monthFolderPath(rootFolder, item.year, item.month);
+          const downloaded = await downloadLatestSharePointFile({
+            siteUrl,
+            folderPath,
+            filePattern,
+            graphToken: token
+          });
+          const parsed = parseWorkbook(downloaded.buffer);
+          const analysis = analyzeAttendance(parsed.records, [], []);
+          const row = pickLobRow(analysis, lob);
+          series.push({
+            ...item,
+            ...(row || { agents: 0, exceptions: 0, lateIn: 0, earlyOut: 0, overtime: 0, staffedVariance: 0, lateBreaks: 0, outage: 0 }),
+            file: downloaded.fileName,
+            source: 'sharepoint'
+          });
+        } catch (error) {
+          errors.push(`${item.label}: ${error.message}`);
+        }
+      }
+      if (series.length) {
+        return res.json({ ok: true, source: 'sharepoint', lob, months: series, warning: errors.length ? `${errors.length} month(s) could not be loaded.` : '' });
+      }
+      // Fall through to the current workbook when SharePoint has no readable data.
+    }
+
+    const session = resolveSessionData(req.body || {}) || await loadLatestUpload();
+    if (!session || !Array.isArray(session.records) || !session.records.length) {
+      return res.status(400).json({
+        error: token
+          ? 'No attendance workbooks could be read from the selected SharePoint months. Check the folder pattern and file permissions.'
+          : 'Connect SharePoint with a Microsoft Graph token, or upload a workbook to chart the current period.'
+      });
+    }
+    const analysis = analyzeAttendance(session.records, [], []);
+    const row = pickLobRow(analysis, lob);
+    const reportDate = session.reportDate || '';
+    const dateMatch = String(reportDate).match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+    const current = dateMatch
+      ? { year: Number(dateMatch[3]), month: Number(dateMatch[2]), key: `${dateMatch[3]}-${String(dateMatch[2]).padStart(2, '0')}`, label: `${MONTH_NAMES[Number(dateMatch[2]) - 1]} ${dateMatch[3].slice(2)}` }
+      : months[months.length - 1];
+
+    return res.json({
+      ok: true,
+      source: 'workbook',
+      lob,
+      months: [{
+        ...current,
+        ...(row || { agents: 0, exceptions: 0, lateIn: 0, earlyOut: 0, overtime: 0, staffedVariance: 0, lateBreaks: 0, outage: 0 }),
+        file: session.fileName || 'Current workbook',
+        source: 'workbook'
+      }],
+      warning: token
+        ? 'SharePoint months were not readable, so this chart uses the workbook loaded in the dashboard.'
+        : 'No Microsoft Graph token configured. This chart uses the workbook loaded in the dashboard; add MS_GRAPH_TOKEN to pull monthly history from SharePoint.'
+    });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -755,7 +1198,7 @@ const PORT = process.env.PORT || 3000;
 
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`SEI Attendance Analysis Bot running on port ${PORT}`);
+    console.log(`Samsung Attendance Analysis Bot running on port ${PORT}`);
   });
 }
 

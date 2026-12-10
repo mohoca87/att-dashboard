@@ -146,34 +146,134 @@ function findFuzzyAgentRecords(records, question) {
   };
 }
 
+const CATEGORY_SYNONYMS = [
+  { test: /late\s*(in|login|log in|arrival|start|agents?|arrivals?|again|today|yesterday)?(?!\s*break)|tardy|tardiness|lateness|came late|arrived late|started late|clocked in late|coming late|running late|delay(?:ed)?/, categories: ['late_in', 'early_in'] },
+  { test: /early\s*(in|login|arrival|start)|came early|started early|clocked in early/, categories: ['early_in'] },
+  { test: /early\s*(out|logout|log out|leave|leaving|departure|exit)|left early|leaving early|left before|went home early|departed early|signed off early|short shift|ended early/, categories: ['early_out', 'early_out_extra'] },
+  { test: /overtime|\bot\b|extra hours|extra time|stayed late|staying late|worked late|working late|extended shift|additional hours|longer shift/, categories: ['overtime'] },
+  { test: /late\s*break|long break|missed break|extended break|break overrun|break compliance|break issue|too long on break/, categories: ['late_breaks'] },
+  { test: /outage|system down|downtime|technical issue|connection lost|disconnected|logged out by system|acd down|system failure|tool down/, categories: ['outage', 'outage_not_approved'] },
+  { test: /staffed|staffing|staffed variance|staffed time|coverage|vs hours|vs\b|variance|gap|shortfall/, categories: ['staffed_variance', 'staffed_calculated_discrepancy'] },
+  { test: /unapproved leave|unauthori[sz]ed leave|absent|absence|no show|no-show|awol|did not show|didn't show|missing shift|skipped/, categories: ['unapproved_leave', 'approved_leave'] },
+  { test: /leave|holiday|vacation|sick|pto|day off|time off/, categories: ['approved_leave', 'unapproved_leave'] },
+  { test: /discrepanc|exception|issue|finding|problem|flag|breach|violation|non.?compliance/, categories: null }
+];
+
 function detectCategories(question) {
   const q = normalizeText(question).toLowerCase();
+  const found = new Set();
+  for (const entry of CATEGORY_SYNONYMS) {
+    if (entry.test.test(q) && entry.categories) {
+      entry.categories.forEach((category) => found.add(category));
+    }
+  }
+  return found.size ? [...found] : null;
+}
 
-  if (/early\s*(out|leave|logout)|left\s*early/.test(q)) {
-    return ['early_out', 'early_out_extra'];
+function wantsRanking(question) {
+  return /\b(top|worst|most|highest|risk|risky|at risk|ranking|rank|league|bottom)\b/.test(String(question).toLowerCase());
+}
+
+function wantsSummary(question) {
+  return /\b(how many|count|summary|overview|total|breakdown|report|recap)\b/.test(String(question).toLowerCase());
+}
+
+function findRecordsByAttributes(question, records) {
+  const q = normalizeText(question).toLowerCase();
+  const directId = records.filter((record) => {
+    const id = normalizeText(record.agentId || record.hrId || '').toLowerCase();
+    return id && q.includes(id);
+  });
+  if (directId.length) return { records: directId, method: 'id' };
+
+  const names = [...new Set(records.map((r) => normalizeText(r.agentName || '')).filter(Boolean))];
+  const matchedNames = names
+    .filter((name) => name && q.includes(name.toLowerCase()))
+    .sort((a, b) => b.length - a.length);
+  if (matchedNames.length) {
+    return {
+      records: records.filter((record) => matchedNames.includes(normalizeText(record.agentName || ''))),
+      method: 'exact-name'
+    };
   }
 
-  if (/overtime|ot\b/.test(q)) {
-    return ['overtime'];
+  const tls = [...new Set(records.map((r) => normalizeText(r.tl || '')).filter(Boolean))];
+  const lobs = [...new Set(records.map((r) => normalizeText(r.lob || '')).filter(Boolean))];
+  const matchedTl = tls.find((tl) => tl && q.includes(tl.toLowerCase()));
+  const matchedLob = lobs
+    .filter((lob) => lob && q.includes(lob.toLowerCase()))
+    .sort((a, b) => b.length - a.length)[0];
+
+  if (matchedTl || matchedLob) {
+    return {
+      records: records.filter((record) =>
+        (!matchedTl || normalizeText(record.tl || '') === matchedTl) &&
+        (!matchedLob || normalizeText(record.lob || '') === matchedLob)
+      ),
+      method: 'group',
+      group: { tl: matchedTl || '', lob: matchedLob || '' }
+    };
   }
 
-  if (/late\s*(in|login|arrival)/.test(q)) {
-    return ['late_in', 'early_in'];
+  return { records: [], method: 'none' };
+}
+
+function rankingAnswer(question, records, analysis) {
+  const categories = detectCategories(question);
+  const filtered = filterRecordsByLob(records, []);
+  let findings = analysis.findings;
+
+  if (categories) {
+    findings = findings.filter((finding) => categories.includes(finding.category));
   }
 
-  if (/late\s*break/.test(q)) {
-    return ['late_breaks'];
+  const perAgent = new Map();
+  for (const finding of findings) {
+    const key = finding.agentName || 'Unknown';
+    if (!perAgent.has(key)) {
+      perAgent.set(key, { name: key, lob: finding.lob, tl: finding.tl, count: 0, minutes: 0, overdue: 0 });
+    }
+    const row = perAgent.get(key);
+    row.count += 1;
+    row.minutes += Math.abs(finding.diffMinutes || 0);
+    if (['late_in', 'early_out', 'outage_not_approved', 'unapproved_leave'].includes(finding.category)) row.overdue += 1;
   }
 
-  if (/outage/.test(q)) {
-    return ['outage', 'outage_not_approved'];
+  const ranked = [...perAgent.values()].sort((a, b) => (b.overdue - a.overdue) || (b.count - a.count) || (b.minutes - a.minutes));
+  const requested = Number((String(question).match(/top\s*(\d{1,3})/i) || [])[1] || 10);
+  const rows = ranked.slice(0, Math.max(1, requested));
+
+  if (!rows.length) {
+    return { type: 'text', text: 'No agents matched that ranking for the current filters.' };
   }
 
-  if (/staffed/.test(q)) {
-    return ['staffed_variance', 'staffed_calculated_discrepancy'];
-  }
+  const lines = rows.map((row, index) =>
+    `${index + 1}. ${row.name} — ${row.count} finding(s), ${row.minutes} min variance, ${row.overdue} critical (${row.lob}${row.tl ? `, TL ${row.tl}` : ''})`
+  );
 
-  return null;
+  return {
+    type: 'text',
+    text: `Ranked agents (${rows.length} shown, ${filtered.length} rows scanned):\n\n${lines.join('\n')}`
+  };
+}
+
+function summaryAnswer(question, records, analysis) {
+  const summary = analysis.summary || {};
+  const counts = summary.counts || {};
+  const groups = (summary.byLob || []).slice(0, 8).map((row) =>
+    `${row.lob}: ${row.exceptions} exceptions across ${row.agents} agents (${row.lateIn} late, ${row.earlyOut} early out, ${row.overtime} OT)`
+  );
+  return {
+    type: 'text',
+    text: [
+      `Workforce summary${records.length ? ` for ${records.length} loaded rows` : ''}:`,
+      `${summary.totalAgents || 0} agents, ${summary.affectedAgents || 0} affected, ${counts.totalFindings || 0} findings.`,
+      `Late IN ${counts.lateIn || 0} · Early OUT ${counts.earlyOut || 0} · Overtime ${counts.overtime || 0} · Breaks ${counts.lateBreaks || 0} · Outage ${counts.outage || 0} · Pending review ${counts.pendingReview || 0}.`,
+      '',
+      'By LOB:',
+      ...groups
+    ].join('\n')
+  };
 }
 
 function detectSheets(question) {
@@ -182,13 +282,14 @@ function detectSheets(question) {
 
   if (q.includes('seger')) sheets.push('SEGER');
 
-  if (q.includes('sei voice') || q.includes('voice')) {
+  if (q.includes('sei voice') || q.includes('samsung voice') || q.includes('voice')) {
     sheets.push('SEI Voice');
   }
 
   if (
     q.includes('sei non-voice') ||
     q.includes('sei non voice') ||
+    q.includes('samsung digital') ||
     q.includes('non-voice') ||
     q.includes('non voice')
   ) {
@@ -473,10 +574,26 @@ function answerQuestion({ question = '', records = [], analysis = null, selected
 
   let baseRecords = filterRecordsByLob(records, selectedLobs);
 
+  if (wantsSummary(q)) {
+    return summaryAnswer(q, baseRecords, analysis);
+  }
+
+  if (wantsRanking(q) && !findExactAgentRecords(baseRecords, q).length) {
+    return rankingAnswer(q, baseRecords, analysis);
+  }
+
   const exactAgentRecords = findExactAgentRecords(baseRecords, q);
 
   if (exactAgentRecords.length > 0) {
     return answerAgent(q, exactAgentRecords, analysis);
+  }
+
+  const attributeMatch = findRecordsByAttributes(q, baseRecords);
+  if (attributeMatch.records.length && attributeMatch.method === 'group') {
+    return aggregateAnswer(q, attributeMatch.records, analysis);
+  }
+  if (attributeMatch.records.length && attributeMatch.method === 'id') {
+    return answerAgent(q, attributeMatch.records, analysis);
   }
 
   if (
@@ -515,6 +632,10 @@ function answerQuestion({ question = '', records = [], analysis = null, selected
   }
 
   if (/(show|list|all|discrepanc|exception|issue)/.test(q)) {
+    return aggregateAnswer(q, baseRecords, analysis);
+  }
+
+  if (detectCategories(q)) {
     return aggregateAnswer(q, baseRecords, analysis);
   }
 

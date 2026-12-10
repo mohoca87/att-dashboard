@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SEI Attendance — Workforce Overview</title>
-    <link rel="stylesheet" href="styles.css?v=20" />
+    <title>Samsung Attendance — Workforce Overview</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231e40c9'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='15' font-weight='700' fill='white' text-anchor='middle'%3ESA%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="styles.css?v=24" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -41,6 +42,8 @@
       <symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.8-5.1 3.5-7 0 0 2 5 4 6 1.5 1 2.5 2.5 2.5 4.5a6.5 6.5 0 0 1-13 0c0-1 .5-2 1.5-3z"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/></symbol>
       <symbol id="i-activity" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></symbol>
+      <symbol id="i-trend" viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.5 10 19 14 21 14 12.5 22 3"/></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></symbol>
       <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="2 6 12 13 22 6"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2"/></symbol>
@@ -65,8 +68,8 @@
         <div class="sidebar-brand">
           <div class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-6M22 19V2"/></svg></div>
           <div>
-            <div class="brand-name">SEI Attendance</div>
-            <div class="brand-sub">Workforce Operations</div>
+            <div class="brand-name">Samsung Attendance</div>
+            <div class="brand-sub">WFM Operations</div>
           </div>
         </div>
 
@@ -114,7 +117,7 @@
             <span>Approvals</span>
             <span class="nav-badge warn" id="nav-pending-badge">0</span>
           </button>
-          <button type="button" class="nav-item" data-nav="reports">
+          <button type="button" class="nav-item" data-nav="breakdown">
             <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-bar-chart"></use></svg></span>
             <span>LOB &amp; TL Breakdown</span>
           </button>
@@ -126,8 +129,21 @@
             <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-sparkles"></use></svg></span>
             <span>AI Assistant</span>
           </button>
-          <button type="button" class="nav-item" data-nav="feedback">
+          <button type="button" class="nav-item" data-nav="messages">
             <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-message"></use></svg></span>
+            <span>Messages</span>
+            <span class="nav-badge hidden" id="nav-messages-badge">0</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="reports">
+            <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-file"></use></svg></span>
+            <span>Reports</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="trends">
+            <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-trend"></use></svg></span>
+            <span>Trends</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="feedback">
+            <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-mail"></use></svg></span>
             <span>Feedback Centre</span>
           </button>
 
@@ -204,6 +220,19 @@
             </label>
           </div>
         </header>
+
+        <div class="context-strip" id="context-strip" aria-label="Today, local time and weather">
+          <span class="context-item" id="ctx-date">—</span>
+          <span class="context-sep"></span>
+          <span class="context-item context-time" id="ctx-time">—</span>
+          <span class="context-sep"></span>
+          <span class="context-item" id="ctx-weather">
+            <svg class="ico ico-sm" aria-hidden="true"><use href="#i-cloud"></use></svg>
+            <span id="ctx-weather-text">Weather loading…</span>
+          </span>
+          <span class="context-spacer"></span>
+          <span class="context-item muted" id="ctx-zone">Europe/Bucharest</span>
+        </div>
 
         <main class="dashboard-main">
           <div id="view-overview" class="view-section">
@@ -375,6 +404,8 @@
             </div>
           </section>
 
+          <div id="approval-role-banner" class="approval-role-banner hidden" aria-live="polite"></div>
+
           <!-- Main Split Workspace: Findings (Left) + Inspector Sidebar (Right) -->
           <section class="workspace-split" id="section-workspace">
             <!-- Left Primary Panel -->
@@ -384,8 +415,6 @@
                   <button class="tab-btn active" data-tab="all">All <span class="tab-pill" id="tab-count-all">0</span></button>
                   <button class="tab-btn" data-tab="pending">Pending <span class="tab-pill warn" id="tab-count-pending">0</span></button>
                   <button class="tab-btn" data-tab="approved">Approved <span class="tab-pill ok" id="tab-count-approved">0</span></button>
-                  <button class="tab-btn" data-tab="search">Agent Search</button>
-                  <button class="tab-btn" data-tab="chat">AI Chat</button>
                 </div>
 
                 <div class="view-mode-toggle">
@@ -464,61 +493,18 @@
                 <!-- Cards View Container -->
                 <div id="results" class="cards hidden"></div>
               </div>
-
-              <!-- Agent Search Panel -->
-              <div id="panel-search" class="tab-panel hidden">
-                <div class="search-row">
-                  <input
-                    id="agent-query"
-                    type="text"
-                    placeholder="e.g., What are the attendance issues for John Doe?"
-                  />
-                  <button id="agent-search-btn" class="btn primary">Search</button>
-                </div>
-                <div id="search-results"></div>
-              </div>
-
-              <!-- AI Chat Panel -->
-              <div id="panel-chat" class="tab-panel hidden">
-                <div class="prompt-chips" id="chat-prompt-chips">
-                  <button type="button" class="chip prompt-chip" data-prompt="Show all unapproved Early OUT">Unapproved Early OUT</button>
-                  <button type="button" class="chip prompt-chip" data-prompt="Who has overtime?">Overtime List</button>
-                  <button type="button" class="chip prompt-chip" data-prompt="Show all Late IN">Late IN List</button>
-                  <button type="button" class="chip prompt-chip" data-prompt="Show all outages">Outages</button>
-                  <button type="button" class="chip prompt-chip" data-prompt="Show staffed time variance">Staffed Variance</button>
-                </div>
-                <div id="chat-messages" class="chat-messages"></div>
-                <div class="chat-input-row">
-                  <input
-                    id="chat-input"
-                    type="text"
-                    placeholder="Ask a question about the attendance data..."
-                  />
-                  <button id="chat-send" class="btn primary">Send</button>
-                </div>
-              </div>
             </div>
 
             <!-- Right Inspector Sidebar -->
             <aside class="inspector-col">
               <!-- Agent Spotlight Card -->
-              <div class="panel compact-panel" id="spotlight-card">
+              <div class="panel compact-panel hidden" id="spotlight-card">
                 <div class="panel-header" style="margin-bottom:10px;">
                   <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-user"></use></svg> Agent Spotlight</h3>
                   <span class="badge bg-gray" id="spotlight-badge">Select a row</span>
                 </div>
                 <div id="spotlight-body">
                   <div class="muted" style="font-size:13px;">Click any finding row to inspect the agent's schedule vs. actual timeline and actions.</div>
-                </div>
-              </div>
-
-              <!-- Activity Log Card -->
-              <div class="panel compact-panel">
-                <div class="panel-header" style="margin-bottom:10px;">
-                  <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-clock"></use></svg> Activity</h3>
-                </div>
-                <div id="activity-log" class="activity-list">
-                  <div class="activity-item"><span class="muted">Ready for workbook upload</span></div>
                 </div>
               </div>
 
@@ -537,47 +523,331 @@
           </section>
           </div> <!-- /#view-findings -->
 
-          <!-- VIEW: LOB & TL BREAKDOWN PAGE (Separate Page) -->
+          <!-- VIEW: LOB & TL BREAKDOWN PAGE -->
           <div id="view-breakdown" class="view-section hidden">
-          <section class="page-header-bar">
-            <div>
-              <div class="breadcrumb">Workforce / Breakdown</div>
-              <div class="page-title-row">
-                <h1>LOB &amp; Team Leader Breakdown</h1>
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Workforce / Breakdown</div>
+                <div class="page-title-row">
+                  <h1>LOB &amp; Team Leader Breakdown</h1>
+                </div>
+                <div class="page-subtitle" id="breakdown-subtitle">Compare exception volume and issue mix across the operation.</div>
               </div>
-            </div>
-          </section>
-          <!-- LOB & Team Leader Breakdown Table -->
-          <section class="panel compact-panel" id="section-breakdown">
-            <div class="breakdown-header" style="margin-top:0;">
-              <h3 class="section-title" style="margin:0;">Performance Breakdown</h3>
-              <div class="breakdown-toggle">
-                <button type="button" class="btn small secondary active" data-breakdown="lob">By LOB</button>
-                <button type="button" class="btn small ghost" data-breakdown="tl">By Team Leader</button>
+              <div class="toolbar-actions">
+                <div class="breakdown-toggle">
+                  <button type="button" class="btn small secondary active" data-breakdown="lob">By LOB</button>
+                  <button type="button" class="btn small ghost" data-breakdown="tl">By Team Leader</button>
+                </div>
+                <select id="breakdown-metric" class="select-input" title="Comparison metric">
+                  <option value="exceptions">All exceptions</option>
+                  <option value="lateIn">Late IN</option>
+                  <option value="earlyOut">Early OUT</option>
+                  <option value="overtime">Overtime</option>
+                  <option value="lateBreaks">Late breaks</option>
+                  <option value="outage">Outage</option>
+                </select>
               </div>
-            </div>
-            <div class="table-wrap">
-              <table id="lob-summary-table">
-                <thead>
-                  <tr>
-                    <th data-sort="name" class="sortable">LOB ↕</th>
-                    <th data-sort="agents" class="sortable">Agents ↕</th>
-                    <th data-sort="exceptions" class="sortable">Exceptions ↕</th>
-                    <th data-sort="approvedExceptions" class="sortable">Approved ↕</th>
-                    <th data-sort="pendingReview" class="sortable">Pending ↕</th>
-                    <th data-sort="earlyOut" class="sortable">Early OUT ↕</th>
-                    <th data-sort="overtime" class="sortable">Overtime ↕</th>
-                    <th data-sort="lateIn" class="sortable">Late IN ↕</th>
-                    <th data-sort="staffedVariance" class="sortable">Staffed ↕</th>
-                    <th data-sort="lateBreaks" class="sortable">Breaks ↕</th>
-                    <th data-sort="outage" class="sortable">Outage ↕</th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </section>
+            </section>
+
+            <section class="bd-kpis" id="breakdown-kpis"></section>
+
+            <section class="panel" id="section-breakdown">
+              <div class="breakdown-header" style="margin-top:0;">
+                <div>
+                  <h3 class="section-title" style="margin:0;">Comparison chart</h3>
+                  <div class="muted" style="font-size:12px;" id="breakdown-caption">Bars are scaled against the highest group. The dashed line marks the operation average.</div>
+                </div>
+                <div class="bd-legend" id="breakdown-legend"></div>
+              </div>
+              <div id="breakdown-charts" class="bd-chart-list">
+                <div class="muted">Upload a workbook to build the comparison chart.</div>
+              </div>
+            </section>
+
+            <section class="panel" id="section-team-insights">
+              <div class="breakdown-header" style="margin-top:0;">
+                <div>
+                  <h3 class="section-title" style="margin:0;">Team health &amp; trends</h3>
+                  <div class="muted" style="font-size:12px;">Issue mix by group and the agents who need a conversation first.</div>
+                </div>
+                <button type="button" class="btn secondary small" id="risk-agents-btn">
+                  <svg class="ico" aria-hidden="true"><use href="#i-alert"></use></svg> Review at-risk agents
+                </button>
+              </div>
+              <div class="team-insight-grid">
+                <div>
+                  <div class="field-label" style="margin-bottom:8px;">Issue mix comparison</div>
+                  <div id="team-mix-chart" class="bd-mix-chart"></div>
+                </div>
+                <div>
+                  <div class="field-label" style="margin-bottom:8px;">Highest-risk agents</div>
+                  <div id="team-risk-list" class="risk-list"></div>
+                </div>
+              </div>
+
+              <div class="agent-compare-block">
+                <div class="breakdown-header" style="margin-top:0;">
+                  <div>
+                    <h3 class="section-title" style="margin:0;">Agent comparison</h3>
+                    <div class="muted" style="font-size:12px;">Top agents by risk score. Each pair compares late IN (red) with early OUT (orange) so you can see the pattern behind the score.</div>
+                  </div>
+                  <div class="bd-legend">
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span> Late IN</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--orange)"></span> Early OUT</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--purple)"></span> Breaks</span>
+                  </div>
+                </div>
+                <div id="team-agent-chart" class="agent-compare-chart">
+                  <div class="muted" style="font-size:12px;">Upload a workbook to compare agents.</div>
+                </div>
+              </div>
+            </section>
           </div> <!-- /#view-breakdown -->
+
+          <!-- VIEW: AGENT SEARCH -->
+          <div id="view-search" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Workforce / Agent Search</div>
+                <div class="page-title-row">
+                  <h1>Agent Search</h1>
+                </div>
+                <div class="page-subtitle">Find an agent by name, ID, LOB, team leader, or issue.</div>
+              </div>
+              <div class="toolbar-actions">
+                <span class="badge bg-gray" id="search-agent-count">0 agents</span>
+              </div>
+            </section>
+
+            <section class="search-hero panel">
+              <div class="search-hero-copy">
+                <div class="search-hero-kicker">SEARCH THE WORKFORCE</div>
+                <h2>Who are you looking for?</h2>
+                <p>Ask naturally: "late agents in Samsung Voice", "overtime for Ionescu", "top 5 absences". Results are ranked by match strength.</p>
+              </div>
+              <div class="search-hero-form">
+                <div class="search-input-wrap">
+                  <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
+                  <input id="agent-query" type="text" placeholder="Agent name, employee ID, LOB, TL, or issue..." autocomplete="off" />
+                </div>
+                <button id="agent-search-btn" class="btn primary">Search</button>
+              </div>
+              <div class="search-suggestions" id="search-suggestions">
+                <button type="button" class="chip" data-query="Late IN agents this week">Late IN</button>
+                <button type="button" class="chip" data-query="Overtime agents">Overtime</button>
+                <button type="button" class="chip" data-query="Unapproved early OUT">Unapproved early OUT</button>
+                <button type="button" class="chip" data-query="Top 5 agents with the most findings">Top 5 by findings</button>
+                <button type="button" class="chip" data-query="Agents with outages">Outages</button>
+              </div>
+            </section>
+
+            <section class="search-layout">
+              <div class="panel search-results-panel">
+                <div class="panel-header">
+                  <h3 class="chart-title" style="margin:0;">Results</h3>
+                  <span class="muted" style="font-size:12px;" id="search-result-meta">Search to see agents and findings.</span>
+                </div>
+                <div id="search-results" class="search-results"></div>
+              </div>
+              <aside class="panel search-side-panel" id="search-side-panel">
+                <h3 class="chart-title" style="margin:0 0 8px;">Browse agents</h3>
+                <input id="search-browse-filter" type="text" class="quick-search-input" placeholder="Filter by name or LOB" />
+                <div id="search-browse-list" class="search-browse-list"></div>
+              </aside>
+            </section>
+          </div> <!-- /#view-search -->
+
+          <!-- VIEW: MESSAGES -->
+          <div id="view-messages" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Workforce / Messages</div>
+                <div class="page-title-row">
+                  <h1>Team Messages</h1>
+                </div>
+                <div class="page-subtitle">Direct conversations with Team Leaders and the WFM desk.</div>
+              </div>
+              <div class="toolbar-actions">
+                <span class="live-pill"><span class="live-dot"></span> Connected</span>
+                <button type="button" class="btn secondary small" id="msg-sound-toggle" title="Toggle notification sound">
+                  <svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg> <span id="msg-sound-label">Sound on</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="messages-shell panel">
+              <aside class="msg-contacts">
+                <div class="msg-contacts-head">
+                  <h3 class="chart-title" style="margin:0;">Conversations</h3>
+                  <button type="button" class="btn ghost small icon-only-btn" id="msg-new-btn" aria-label="New conversation">+</button>
+                </div>
+                <input id="msg-contact-search" type="text" class="quick-search-input" placeholder="Search people..." />
+                <div id="msg-contacts-list" class="msg-contacts-list"></div>
+              </aside>
+              <div class="msg-thread-wrap">
+                <div class="msg-thread-head">
+                  <div class="msg-thread-person">
+                    <div class="msg-avatar" id="msg-thread-avatar">WF</div>
+                    <div style="min-width:0;">
+                      <div class="msg-thread-name" id="msg-thread-name">WFM Desk</div>
+                      <div class="msg-thread-status" id="msg-thread-status">Operations support</div>
+                    </div>
+                  </div>
+                  <div class="msg-thread-actions">
+                    <button type="button" class="btn ghost small" id="msg-call-btn" title="Start a Teams call">
+                      <svg class="ico" aria-hidden="true"><use href="#i-link"></use></svg> Teams
+                    </button>
+                  </div>
+                </div>
+                <div id="msg-messages" class="msg-messages"></div>
+                <div class="msg-composer">
+                <textarea id="msg-input" rows="1" placeholder="Write a message..."></textarea>
+                  <button type="button" class="btn primary small" id="msg-send-btn">
+                    <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg> Send
+                  </button>
+                </div>
+                <div class="muted" style="font-size:11px;margin-top:6px;" id="msg-delivery-hint">Enter to send, Shift+Enter for a new line.</div>
+              </div>
+            </section>
+          </div> <!-- /#view-messages -->
+
+          <!-- VIEW: REPORTS -->
+          <div id="view-reports" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Workforce / Reports</div>
+                <div class="page-title-row">
+                  <h1>Reports</h1>
+                </div>
+                <div class="page-subtitle">Download WFM-ready packs in Excel or CSV. Every report uses the workbook currently loaded.</div>
+              </div>
+              <div class="toolbar-actions">
+                  <span class="date-pill"><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg> <strong id="reports-report-date">&mdash;</strong></span>
+              </div>
+            </section>
+
+            <section class="report-grid" id="report-grid">
+              <article class="panel report-card" data-report="exceptions">
+                <div class="report-icon"><svg class="ico" aria-hidden="true"><use href="#i-list"></use></svg></div>
+                <h3>Attendance exceptions</h3>
+                <p>Every finding with agent, LOB, TL, scheduled vs. actual, variance, approval stage, and comments.</p>
+                <div class="report-meta">Current workbook &middot; all findings</div>
+                <div class="report-actions">
+                  <button type="button" class="btn primary small report-download" data-report="exceptions" data-format="xlsx"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> Excel</button>
+                  <button type="button" class="btn ghost small report-download" data-report="exceptions" data-format="csv">CSV</button>
+                </div>
+              </article>
+
+              <article class="panel report-card" data-report="daily">
+                <div class="report-icon"><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></div>
+                <h3>Daily WFM summary</h3>
+                <p>One row per LOB and TL with headcount, exception counts, approval progress, and staffing variance.</p>
+                <div class="report-meta">Current workbook &middot; LOB &amp; TL totals</div>
+                <div class="report-actions">
+                  <button type="button" class="btn primary small report-download" data-report="daily" data-format="xlsx"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> Excel</button>
+                  <button type="button" class="btn ghost small report-download" data-report="daily" data-format="csv">CSV</button>
+                </div>
+              </article>
+
+              <article class="panel report-card" data-report="agent-risk">
+                <div class="report-icon"><svg class="ico" aria-hidden="true"><use href="#i-alert"></use></svg></div>
+                <h3>Agent risk report</h3>
+                <p>Agents ranked by lateness, early departures, breaks, and outages, with a recommended follow-up action.</p>
+                <div class="report-meta">Current workbook &middot; ranked risk</div>
+                <div class="report-actions">
+                  <button type="button" class="btn primary small report-download" data-report="agent-risk" data-format="xlsx"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> Excel</button>
+                  <button type="button" class="btn ghost small report-download" data-report="agent-risk" data-format="csv">CSV</button>
+                </div>
+              </article>
+
+              <article class="panel report-card" data-report="approval-audit">
+                <div class="report-icon"><svg class="ico" aria-hidden="true"><use href="#i-shield"></use></svg></div>
+                <h3>Approval audit trail</h3>
+                <p>Two-stage approval log with the TL decision, WFM decision, actor, timestamp, and final status.</p>
+                <div class="report-meta">All saved approvals</div>
+                <div class="report-actions">
+                  <button type="button" class="btn primary small report-download" data-report="approval-audit" data-format="xlsx"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> Excel</button>
+                  <button type="button" class="btn ghost small report-download" data-report="approval-audit" data-format="csv">CSV</button>
+                </div>
+              </article>
+
+              <article class="panel report-card" data-report="roster">
+                <div class="report-icon"><svg class="ico" aria-hidden="true"><use href="#i-users"></use></svg></div>
+                <h3>Agent roster &amp; emails</h3>
+                <p>The synced Samsung Agents Roster with agent name, email address, and last sync source.</p>
+                <div class="report-meta">SharePoint roster sync</div>
+                <div class="report-actions">
+                  <button type="button" class="btn primary small report-download" data-report="roster" data-format="xlsx"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> Excel</button>
+                  <button type="button" class="btn ghost small report-download" data-report="roster" data-format="csv">CSV</button>
+                </div>
+              </article>
+
+              <article class="panel report-card" data-report="template">
+                <div class="report-icon"><svg class="ico" aria-hidden="true"><use href="#i-file"></use></svg></div>
+                <h3>Blank WFM template</h3>
+                <p>A clean attendance template with the expected columns and two sample rows for training new TLs.</p>
+                <div class="report-meta">Sample &middot; no upload required</div>
+                <div class="report-actions">
+                  <button type="button" class="btn primary small report-download" data-report="template" data-format="xlsx"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> Excel</button>
+                  <button type="button" class="btn ghost small report-download" data-report="template" data-format="csv">CSV</button>
+                </div>
+              </article>
+            </section>
+            <div id="report-status" class="muted" style="font-size:12px;margin-top:10px;"></div>
+          </div> <!-- /#view-reports -->
+
+          <!-- VIEW: TRENDS -->
+          <div id="view-trends" class="view-section hidden">
+            <section class="page-header-bar">
+              <div>
+                <div class="breadcrumb">Workforce / Trends</div>
+                <div class="page-title-row">
+                  <h1>Trends</h1>
+                </div>
+                <div class="page-subtitle">Pull monthly attendance from SharePoint and track how a LOB is moving.</div>
+              </div>
+              <div class="toolbar-actions">
+                <select id="trend-lob" class="select-input"><option value="">All LOBs</option></select>
+                <input type="month" id="trend-month" class="select-input" />
+                <select id="trend-range" class="select-input">
+                  <option value="6">Last 6 months</option>
+                  <option value="12">Last 12 months</option>
+                  <option value="1">Selected month only</option>
+                </select>
+                <button type="button" class="btn primary small" id="trend-load-btn">
+                  <svg class="ico" aria-hidden="true"><use href="#i-refresh"></use></svg> Load trends
+                </button>
+              </div>
+            </section>
+
+            <section class="panel" id="trend-status-panel">
+              <div class="trend-source-line">
+                <span class="badge bg-gray" id="trend-source-badge">No data loaded</span>
+                <span class="muted" id="trend-source-text">Choose a LOB and month, then load from SharePoint.</span>
+              </div>
+            </section>
+
+            <section class="kpi-row-4" id="trend-kpis"></section>
+
+            <section class="panel">
+              <div class="breakdown-header" style="margin-top:0;">
+                <h3 class="section-title" style="margin:0;">Exception trend</h3>
+                <div class="bd-legend">
+                  <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span> Late IN</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:var(--orange)"></span> Early OUT</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:var(--blue)"></span> Overtime</span>
+                </div>
+              </div>
+              <div id="trend-chart" class="trend-chart">
+                <div class="muted">Load trends to draw the chart.</div>
+              </div>
+            </section>
+
+            <section class="panel">
+              <h3 class="section-title" style="margin:0 0 10px;">Month-by-month comparison</h3>
+              <div id="trend-table" class="trend-table-wrap"></div>
+            </section>
+          </div> <!-- /#view-trends -->
 
           <!-- VIEW: FEEDBACK CENTRE (Screenshot 1) -->
           <div id="view-feedback" class="view-section hidden">
@@ -752,6 +1022,39 @@
                   <button type="button" class="btn ghost small" id="int-sp-configure">Configure</button>
                   <button type="button" class="btn ghost small" id="int-sp-test">Test</button>
                 </div>
+              </div>
+
+              <div class="panel compact-panel int-card roster-sync-card">
+                <div class="int-card-top">
+                  <span class="int-icon"><svg class="ico ico-lg" aria-hidden="true"><use href="#i-users"></use></svg></span>
+                  <div>
+                    <div class="int-title">Samsung Agents Roster</div>
+                    <span class="badge bg-gray" id="int-roster-status">Not synced</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;" id="int-roster-meta">
+                  Pulls agent emails from the RomaniaWFME <em>Samsung Agents Roster</em> SharePoint list on every load.
+                </div>
+                <div class="roster-sync-grid">
+                  <label class="field">
+                    <span class="field-label">SharePoint site</span>
+                    <input id="int-roster-site" class="text-input" value="https://sitel.sharepoint.com/sites/RomaniaWFME" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">List name</span>
+                    <input id="int-roster-list" class="text-input" value="Samsung Agents Roster" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Graph token (optional if saved above)</span>
+                    <input id="int-roster-token" type="password" class="text-input" placeholder="Uses the SharePoint folder token" />
+                  </label>
+                </div>
+                <div class="int-card-actions">
+                  <button type="button" class="btn secondary small" id="int-roster-sync">Sync roster now</button>
+                  <button type="button" class="btn ghost small" id="int-roster-auto">Auto-sync: On</button>
+                  <span class="badge bg-gray" id="int-roster-count">0 emails</span>
+                </div>
+                <div class="muted" style="font-size:11.5px;margin-top:6px;" id="int-roster-last">Never synced.</div>
               </div>
 
               <div class="panel compact-panel int-card">
@@ -1270,6 +1573,23 @@
         <div class="modal-body">
           <div id="file-status" class="status" style="font-size:13px;font-weight:600;">No workbook uploaded yet.</div>
           <div id="warnings" class="warnings"></div>
+          <div class="notif-section">
+            <div class="notif-section-head">
+              <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-clock"></use></svg> Activity</h3>
+              <span class="muted" style="font-size:11px;">Latest first</span>
+            </div>
+            <div id="activity-log" class="activity-list">
+              <div class="activity-item"><span class="muted">Ready for workbook upload</span></div>
+            </div>
+          </div>
+          <div class="notif-section">
+            <div class="notif-section-head">
+              <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-check-circle"></use></svg> Approval notifications</h3>
+            </div>
+            <div id="approval-notifications" class="activity-list">
+              <div class="activity-item"><span class="muted">No approval notifications yet.</span></div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1316,6 +1636,12 @@
       </div>
     </div>
 
-    <script src="app.js?v=20"></script>
+    <!-- Incoming message popups (Facebook-style) -->
+    <div id="msg-popup-stack" class="msg-popup-stack" aria-live="polite"></div>
+    <div id="app-toast-stack" class="app-toast-stack" aria-live="polite"></div>
+
+    <link rel="stylesheet" href="enterprise.css?v=4" />
+    <script src="app.js?v=24"></script>
+    <script src="enterprise.js?v=4"></script>
   </body>
 </html>

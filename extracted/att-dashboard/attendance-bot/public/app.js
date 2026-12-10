@@ -68,8 +68,51 @@ function initTheme() {
 }
 
 /* ---------- Notifications & Upload Details (Bell Modal) ---------- */
-function updateNotifReadUI(warningsCount = null) {
-  const isRead = localStorage.getItem('sei-notif-read') === 'true';
+/* ---------- Approval notifications ---------- */
+function loadApprovalNotifications() {
+  try {
+    const list = JSON.parse(localStorage.getItem('samsung-approval-notifications') || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+}
+
+function saveApprovalNotifications(list) {
+  try { localStorage.setItem('samsung-approval-notifications', JSON.stringify(list.slice(0, 40))); } catch (e) { /* ignore */ }
+}
+
+function renderApprovalNotifications() {
+  const container = $('#approval-notifications');
+  if (!container) return;
+  const list = loadApprovalNotifications();
+  if (!list.length) {
+    container.innerHTML = '<div class="activity-item"><span class="muted">No approval notifications yet.</span></div>';
+    return;
+  }
+  container.innerHTML = list.map((n) => `
+    <div class="activity-item notif-approval-item">
+      <div>
+        <div style="font-weight:600;">${escapeHtml(n.title)}</div>
+        <div class="muted" style="font-size:11px;">${escapeHtml(n.body)}</div>
+      </div>
+      <span class="muted" style="font-size:10.5px;white-space:nowrap;">${n.at ? new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>
+    </div>`).join('');
+}
+
+function pushApprovalNotification({ title, body, status = 'info' }) {
+  const list = loadApprovalNotifications();
+  list.unshift({ title, body, status, at: new Date().toISOString() });
+  saveApprovalNotifications(list);
+  renderApprovalNotifications();
+  const bellCount = $('#warnings-count');
+  if (bellCount) {
+    const current = Number(bellCount.dataset.count || 0);
+    bellCount.dataset.count = String(current + 1);
+    bellCount.textContent = String(current + 1);
+    bellCount.classList.remove('hidden');
+  }
+}
+
+function updateNotifReadUI(warningsCount = null) {  const isRead = localStorage.getItem('sei-notif-read') === 'true';
   const badge = $('#notif-read-badge');
   const btn = $('#notif-mark-read-btn');
   const bellCount = $('#warnings-count');
@@ -322,47 +365,7 @@ function renderSummary() {
   renderHeatmap(summary);
   renderAlerts(summary);
 
-  const isTl = state.breakdownMode === 'tl';
-  const nameHeader = $('#lob-summary-table thead th[data-sort="name"]');
-  if (nameHeader) nameHeader.textContent = `${isTl ? 'Team Leader' : 'LOB'} ↕`;
-
-  const rawRows = isTl ? (summary?.byTl || []) : (summary?.byLob || []);
-  const rows = [...rawRows].sort((a, b) => {
-    const key = state.tableSort.key;
-    const dir = state.tableSort.dir === 'asc' ? 1 : -1;
-    if (key === 'name') {
-      const valA = isTl ? a.tl : a.lob;
-      const valB = isTl ? b.tl : b.lob;
-      return valA.localeCompare(valB) * dir;
-    }
-    return ((a[key] || 0) - (b[key] || 0)) * dir;
-  });
-
-  const tbody = $('#lob-summary-table tbody');
-  tbody.innerHTML = '';
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="11">No ${isTl ? 'Team Leader' : 'LOB'} data available.</td></tr>`;
-    return;
-  }
-
-  for (const item of rows) {
-    const label = isTl ? item.tl : item.lob;
-    const row = document.createElement('tr');
-    row.className = 'clickable-row';
-    row.title = `Click to filter by ${label}`;
-    row.innerHTML = `<td>${escapeHtml(label)}</td><td>${item.agents}</td><td>${item.exceptions}</td><td>${item.approvedExceptions}</td><td>${item.pendingReview}</td><td>${item.earlyOut}</td><td>${item.overtime}</td><td>${item.lateIn}</td><td>${item.staffedVariance}</td><td>${item.lateBreaks || 0}</td><td>${item.outage || 0}</td>`;
-    row.addEventListener('click', () => {
-      if (isTl) {
-        state.selectedTls = state.selectedTls.includes(label) ? [] : [label];
-        renderTls();
-      } else {
-        state.selectedLobs = state.selectedLobs.includes(label) ? [] : [label];
-        renderLobs();
-      }
-      analyzeWorkbook();
-    });
-    tbody.appendChild(row);
-  }
+  if (window.Enterprise) window.Enterprise.renderBreakdownView();
 }
 
 /* ---------- Cards ---------- */
@@ -410,6 +413,17 @@ async function copyText(text) {
   }
 }
 
+function approvalStageBadge(finding) {
+  if (finding.approvalStage === 'wfm_pending') {
+    return `<span class="badge bg-blue">${finding.tlDecision === 'reject' ? 'TL rejected' : 'TL approved'} · WFM review</span>`;
+  }
+  if (finding.approvalStage === 'final') {
+    const rejected = finding.wfmDecision === 'reject';
+    return `<span class="badge bg-${rejected ? 'red' : 'green'}">WFM ${rejected ? 'rejected' : 'approved'}</span>`;
+  }
+  return '';
+}
+
 function findingCard(finding) {
   state.cardIndex.set(finding.id, finding);
   const approvalColor = finding.approved ? 'green' : finding.approvalStatus === 'No' ? 'red' : 'gray';
@@ -421,6 +435,7 @@ function findingCard(finding) {
       <div class="badges">
         <span class="badge bg-${finding.color}">${escapeHtml(finding.issue)}</span>
         <span class="badge bg-${approvalColor}">Approval: ${escapeHtml(finding.approvalStatus)}</span>
+        ${approvalStageBadge(finding)}
         <span class="badge bg-gray">${escapeHtml(finding.sheet)} row ${finding.row}</span>
       </div>
       <div class="card-grid">
@@ -563,6 +578,7 @@ function groupedAgentCard(agentName, items) {
         <div class="badges" style="margin-bottom:6px;">
           <span class="badge bg-${f.color}">${escapeHtml(f.issue)}</span>
           <span class="badge bg-${appColor}">Approval: ${escapeHtml(f.approvalStatus)}</span>
+          ${approvalStageBadge(f)}
           ${f.diffDisplay ? `<span class="badge bg-gray">${escapeHtml(f.diffDisplay)}</span>` : ''}
         </div>
         <div class="muted" style="font-size:12px;">${escapeHtml(f.action)}</div>
@@ -684,16 +700,25 @@ function renderAlerts(summary) {
   });
 }
 
+function isUrgentFinding(finding) {
+  if (!finding) return false;
+  return finding.severity === 'high'
+    || ['outage', 'outage_not_approved', 'unapproved_leave'].includes(finding.category)
+    || Math.abs(finding.diffMinutes || 0) >= 30;
+}
+
 function renderSpotlight(finding) {
   const body = $('#spotlight-body');
   const badge = $('#spotlight-badge');
-  if (!body || !badge) return;
-  if (!finding) {
-    badge.textContent = 'Select a row';
-    badge.className = 'badge bg-gray';
-    body.innerHTML = '<div class="muted" style="font-size:13px;">Click any finding row to inspect the agent\'s schedule vs. actual timeline and actions.</div>';
+  const card = $('#spotlight-card');
+  if (!body || !badge || !card) return;
+  if (!finding || !isUrgentFinding(finding)) {
+    card.classList.add('hidden');
+    if (body) body.innerHTML = '<div class="muted" style="font-size:13px;">Urgent findings appear here when one is selected.</div>';
+    state.spotlightId = null;
     return;
   }
+  card.classList.remove('hidden');
 
   state.spotlightId = finding.id;
   badge.textContent = finding.approvalStatus;
@@ -776,10 +801,10 @@ function renderFindingsTable(findings) {
         <td>${escapeHtml(f.scheduled || '—')}</td>
         <td>${escapeHtml(f.actual || '—')}</td>
         <td><strong>${escapeHtml(f.diffDisplay || '—')}</strong></td>
-        <td><span class="badge bg-${appColor}">${escapeHtml(f.approvalStatus)}</span></td>
+        <td><span class="badge bg-${appColor}">${escapeHtml(f.approvalStatus)}</span> ${approvalStageBadge(f)}</td>
         <td style="white-space:nowrap;">
-          <button type="button" class="btn ghost small row-approve-btn" data-id="${f.id}" title="Approve" style="color:var(--green);">✓</button>
-          <button type="button" class="btn ghost small row-reject-btn" data-id="${f.id}" title="Not Approve" style="color:var(--red);">✕</button>
+          <button type="button" class="btn ghost small row-approve-btn" data-id="${f.id}" title="${currentApprovalRole() === 'TL' ? 'Approve and send to WFM' : 'Final approve'}" style="color:var(--green);">✓</button>
+          <button type="button" class="btn ghost small row-reject-btn" data-id="${f.id}" title="${currentApprovalRole() === 'TL' ? 'Reject and send to WFM' : 'Final reject'}" style="color:var(--red);">✕</button>
           <button type="button" class="btn ghost small copy-btn" data-id="${f.id}" title="Copy">${icon('copy')}</button>
           <button type="button" class="btn ghost small teams-card-btn" data-id="${f.id}" title="Send to Teams">${icon('send')}</button>
           <button type="button" class="btn ghost small card-dismiss-btn" data-id="${f.id}" title="Dismiss">×</button>
@@ -912,6 +937,7 @@ async function uploadWorkbook() {
     setUploadStatus(`Uploaded ${data.fileName}. Available sheets: ${data.availableSheets.join(', ') || 'none'}.`);
     logActivity(`Uploaded ${data.fileName} (${data.records?.length || 0} rows)`);
     await analyzeWorkbook();
+    autoSyncRosterEmails();
   } catch (error) {
     setUploadStatus(error.message);
   } finally {
@@ -957,6 +983,11 @@ async function analyzeWorkbook() {
     renderSummary();
     renderCategoryFilters();
     if (['approved', 'pending', 'all'].includes(state.activeTab)) renderCards();
+    const urgent = (state.analysis?.findings || []).find(isUrgentFinding);
+    renderSpotlight(urgent);
+    if (window.Enterprise) {
+      window.Enterprise.maybeNotifyAtRiskAgents?.();
+    }
   } catch (error) { setUploadStatus(error.message); }
 }
 
@@ -983,6 +1014,9 @@ function applyApprovalsToAnalysis() {
     if (ov) {
       f.approved = Boolean(ov.approved);
       f.approvalStatus = ov.approvalStatus || (ov.approved ? 'Yes' : 'No');
+      f.approvalStage = ov.stage || (ov.approved ? 'final' : 'wfm_pending');
+      f.tlDecision = ov.tlDecision || '';
+      f.wfmDecision = ov.wfmDecision || '';
       f.requiresApproval = true;
     }
   }
@@ -994,26 +1028,71 @@ function applyApprovalsToAnalysis() {
   }
 }
 
+function currentApprovalRole() {
+  const role = String(state.currentUser?.role || 'WFM').toUpperCase();
+  return role === 'TL' ? 'TL' : 'WFM';
+}
+
+function renderApprovalRoleBanner() {
+  const banner = $('#approval-role-banner');
+  if (!banner) return;
+  const isTl = currentApprovalRole() === 'TL';
+  const text = isTl
+    ? 'Step 1 of 2 — your decision goes to WFM for final sign-off. Approve or reject your team findings here; every decision notifies WFM.'
+    : 'Step 2 of 2 — TL decisions arrive here as "Pending WFM". Approve or reject to close the case; every decision notifies the TL.';
+  banner.innerHTML = `
+    <span class="arb-step">${isTl ? 'TL' : 'WFM'}</span>
+    <div class="arb-copy">
+      <strong>Two-stage approval</strong>
+      <span>${escapeHtml(text)}</span>
+    </div>`;
+  banner.classList.remove('hidden');
+}
+
 async function submitApprovals(findingsList, approved) {
   const keys = (findingsList || []).map(findingKey);
   if (!keys.length) return;
-  const actor = state.currentUser ? `${state.currentUser.displayName} (${state.currentUser.role || 'TL'})` : 'Admin (WFM)';
+  const role = currentApprovalRole();
+  const actor = state.currentUser ? `${state.currentUser.displayName} (${role})` : 'Mohamed Abdelkhalek (WFM)';
+  const decision = approved ? 'approve' : 'reject';
   try {
     const res = await apiFetch('/api/findings/approval', {
       method: 'POST',
-      body: JSON.stringify({ keys, approved, by: actor })
+      body: JSON.stringify({ keys, decision, approved, role, by: actor })
     });
     if (res.approvals) state.approvals = res.approvals;
   } catch (e) {
     for (const k of keys) {
-      state.approvals[k] = { approved, approvalStatus: approved ? 'Yes' : 'No', by: actor };
+      const existing = state.approvals[k] || {};
+      if (role === 'TL') {
+        state.approvals[k] = { ...existing, tlDecision: decision, tlBy: actor, tlAt: new Date().toISOString(), stage: 'wfm_pending', approvalStatus: 'Pending WFM', approved: false };
+      } else {
+        state.approvals[k] = { ...existing, wfmDecision: decision, wfmBy: actor, wfmAt: new Date().toISOString(), stage: 'final', approvalStatus: approved ? 'Yes' : 'No', approved: Boolean(approved) };
+      }
     }
   }
   applyApprovalsToAnalysis();
   renderSummary();
   renderCards();
   if (findingsList.length === 1) renderSpotlight(findingsList[0]);
-  logActivity(`${approved ? 'Approved' : 'Marked Not Approved'} ${keys.length} finding(s) by ${actor}`);
+  const label = approved ? 'approved' : 'rejected';
+  if (role === 'TL') {
+    logActivity(`TL ${label} ${keys.length} finding(s); sent to WFM for final approval`);
+    pushApprovalNotification({
+      title: `TL ${label} ${keys.length} finding(s)`,
+      body: `${actor} submitted ${approved ? 'an approval' : 'a rejection'} decision. Awaiting WFM final approval.`,
+      status: 'wfm_pending'
+    });
+    if (window.Enterprise) window.Enterprise.toast(`Sent to WFM for final approval`, 'info');
+  } else {
+    logActivity(`WFM ${label} ${keys.length} finding(s)`);
+    pushApprovalNotification({
+      title: `WFM ${label} ${keys.length} finding(s)`,
+      body: `${actor} recorded the final decision.`,
+      status: approved ? 'approved' : 'rejected'
+    });
+    if (window.Enterprise) window.Enterprise.toast(`Final ${label === 'approved' ? 'approval' : 'rejection'} saved`, approved ? 'success' : 'warn');
+  }
 }
 
 async function exportReport(format) {
@@ -1132,24 +1211,23 @@ function initTabs() {
       state.activeTab = button.dataset.tab;
       buttons.forEach(item => item.classList.toggle('active', item === button));
       $('#panel-analysis').classList.toggle('hidden', !['approved', 'pending', 'all'].includes(state.activeTab));
-      $('#panel-search').classList.toggle('hidden', state.activeTab !== 'search');
-      $('#panel-chat').classList.toggle('hidden', state.activeTab !== 'chat');
       if (['approved', 'pending', 'all'].includes(state.activeTab)) renderCards();
     });
   });
 }
 
 function switchMainView(view) {
-  $('#view-overview')?.classList.toggle('hidden', view !== 'overview');
-  $('#view-findings')?.classList.toggle('hidden', view !== 'findings');
-  $('#view-breakdown')?.classList.toggle('hidden', view !== 'breakdown');
-  $('#view-feedback')?.classList.toggle('hidden', view !== 'feedback');
-  $('#view-integrations')?.classList.toggle('hidden', view !== 'integrations');
-  $('#view-ai')?.classList.toggle('hidden', view !== 'ai');
-  $('#view-access')?.classList.toggle('hidden', view !== 'access');
+  const views = ['overview', 'findings', 'breakdown', 'search', 'messages', 'reports', 'trends', 'feedback', 'integrations', 'ai', 'access'];
+  for (const name of views) {
+    $(`#view-${name}`)?.classList.toggle('hidden', view !== name);
+  }
   if (view === 'feedback') renderFeedbackView();
   if (view === 'integrations') renderIntegrationsView();
   if (view === 'access') renderAccessPageTable();
+  if (view === 'search' && window.Enterprise) window.Enterprise.renderSearchView();
+  if (view === 'messages' && window.Enterprise) window.Enterprise.renderMessagesView();
+  if (view === 'reports' && window.Enterprise) window.Enterprise.renderReportsView();
+  if (view === 'trends' && window.Enterprise) window.Enterprise.renderTrendsView();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -1187,6 +1265,7 @@ function updatePersonalizedHeader() {
 }
 
 function initEvents() {
+  renderApprovalNotifications();
   $('#warnings-bell-btn')?.addEventListener('click', () => {
     updateNotifReadUI();
     $('#notifications-modal')?.classList.remove('hidden');
@@ -1225,6 +1304,7 @@ function initEvents() {
       $('#sidebar')?.classList.remove('open');
       const target = btn.dataset.nav;
       if ($('#breadcrumb-page')) $('#breadcrumb-page').textContent = btn.textContent.trim();
+      $('#approval-role-banner')?.classList.add('hidden');
 
       if (target === 'feedback') {
         switchMainView('feedback');
@@ -1242,8 +1322,22 @@ function initEvents() {
         loadAccessStore().then(() => { renderAccessPageTable(); switchMainView('access'); });
         return;
       }
-      if (target === 'reports') {
+      if (target === 'breakdown') {
         switchMainView('breakdown');
+        renderSummary();
+        if (window.Enterprise) window.Enterprise.renderBreakdownView();
+        return;
+      }
+      if (target === 'reports') {
+        switchMainView('reports');
+        return;
+      }
+      if (target === 'trends') {
+        switchMainView('trends');
+        return;
+      }
+      if (target === 'messages') {
+        switchMainView('messages');
         return;
       }
       if (target === 'findings') {
@@ -1258,13 +1352,11 @@ function initEvents() {
         if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Approvals Queue';
         switchMainView('findings');
         document.querySelector('.tab-btn[data-tab="pending"]')?.click();
+        renderApprovalRoleBanner();
         return;
       }
       if (target === 'search') {
-        if ($('#findings-breadcrumb')) $('#findings-breadcrumb').textContent = 'Agent Search';
-        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Agent Search';
-        switchMainView('findings');
-        document.querySelector('.tab-btn[data-tab="search"]')?.click();
+        switchMainView('search');
         return;
       }
 
@@ -1287,10 +1379,9 @@ function initEvents() {
       } else if (mode === 'operations') {
         document.querySelector('.nav-item[data-nav="approvals"]')?.click();
       } else if (mode === 'teams') {
-        document.querySelector('.nav-item[data-nav="reports"]')?.click();
+        document.querySelector('.nav-item[data-nav="breakdown"]')?.click();
       } else if (mode === 'agent') {
-        document.querySelector('.nav-item[data-nav="findings"]')?.click();
-        $('#view-cards-btn')?.click();
+        document.querySelector('.nav-item[data-nav="search"]')?.click();
       }
     });
   });
@@ -1519,23 +1610,6 @@ function initEvents() {
     $('#copy-status').textContent = `Copied visible report (${state.copyFormat === 'markdown' ? 'Markdown' : 'Plain Text'}) to clipboard.`;
     setTimeout(() => { $('#copy-status').textContent = ''; }, 3000);
   });
-
-  $('#agent-search-btn').addEventListener('click', () => {
-    const query = $('#agent-query').value.trim();
-    if (!query) return;
-    askBot(query, '#search-results');
-  });
-  $('#agent-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') $('#agent-search-btn').click(); });
-
-  $('#chat-send').addEventListener('click', () => {
-    const input = $('#chat-input');
-    const question = input.value.trim();
-    if (!question) return;
-    addChatMessage('user', question);
-    input.value = '';
-    askBot(question, null, true);
-  });
-  $('#chat-input').addEventListener('keydown', (event) => { if (event.key === 'Enter') $('#chat-send').click(); });
 
   document.addEventListener('click', async (event) => {
     const dismissBtn = event.target.closest('.card-dismiss-btn');
@@ -2119,8 +2193,14 @@ function applyUserPermissions(user) {
     $('#nav-configure-label')?.classList.remove('hidden');
     $('#warnings-bell-btn')?.classList.remove('hidden');
     $('#section-breakdown')?.classList.remove('hidden');
+    document.querySelector('.nav-item[data-nav="search"]')?.classList.remove('hidden');
+    document.querySelector('.nav-item[data-nav="ai"]')?.classList.remove('hidden');
+    document.querySelector('.nav-item[data-nav="reports"]')?.classList.remove('hidden');
+    document.querySelector('.nav-item[data-nav="trends"]')?.classList.remove('hidden');
+    $('#sidebar-lob-dropdown-btn')?.closest('.sidebar-multi-wrap')?.classList.remove('hidden');
     $('#tl-logout-btn')?.classList.add('hidden');
     updatePersonalizedHeader();
+    if (window.Enterprise) window.Enterprise.setBreakdownMode?.('lob');
     return;
   }
 
@@ -2129,15 +2209,16 @@ function applyUserPermissions(user) {
   $('#nav-integrations-btn')?.classList.add('hidden');
   $('#nav-configure-label')?.classList.add('hidden');
   $('#warnings-panel')?.classList.add('hidden');
-  $('#warnings-bell-btn')?.classList.add('hidden');
+  $('#warnings-bell-btn')?.classList.remove('hidden');
   $('#tl-logout-btn')?.classList.remove('hidden');
 
-  // Hide By LOB / By Team Leader breakdown unless user has unrestricted multi-LOB/TL access
-  $('#section-breakdown')?.classList.toggle('hidden', !p.viewAllTls);
+  // Keep comparison charts visible for TLs; they are scoped to the TL's own team.
+  $('#section-breakdown')?.classList.toggle('hidden', p.viewOverview === false);
   document.querySelector('.nav-item[data-nav="reports"]')?.classList.toggle('hidden', !p.viewAllTls);
   $('#sidebar-tl-dropdown-btn')?.closest('.sidebar-multi-wrap')?.classList.toggle('hidden', !p.viewAllTls && Boolean(user.assignedTl));
   $('#sidebar-lob-dropdown-btn')?.closest('.sidebar-multi-wrap')?.classList.toggle('hidden', Boolean(user.assignedLob));
   updatePersonalizedHeader();
+  if (window.Enterprise) window.Enterprise.setBreakdownMode?.(currentApprovalRole() === 'TL' ? 'tl' : 'lob');
 
   $('#section-kpis')?.classList.toggle('hidden', p.viewOverview === false);
   $('#section-analytics')?.classList.toggle('hidden', p.viewOverview === false);
@@ -2154,8 +2235,6 @@ function applyUserPermissions(user) {
   const allowChat = p.useAiChat !== false;
   document.querySelector('.nav-item[data-nav="search"]')?.classList.toggle('hidden', !allowChat);
   document.querySelector('.nav-item[data-nav="ai"]')?.classList.toggle('hidden', !allowChat);
-  document.querySelector('.tab-btn[data-tab="search"]')?.classList.toggle('hidden', !allowChat);
-  document.querySelector('.tab-btn[data-tab="chat"]')?.classList.toggle('hidden', !allowChat);
 
   const allowTeamsSend = Boolean(p.sendTeams);
   $('#teams-send-manager-btn')?.classList.toggle('hidden', !allowTeamsSend);
@@ -2722,6 +2801,27 @@ async function loadRosterEmails() {
   } catch (e) { /* ignore */ }
 }
 
+async function autoSyncRosterEmails() {
+  try {
+    const res = await apiFetch('/api/sharepoint/roster', {
+      method: 'POST',
+      body: JSON.stringify({ auto: true, listName: 'Samsung Agents Roster' })
+    });
+    if (res.roster) {
+      state.rosterEmails = res.roster;
+      if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${res.count || 0} emails`;
+      localStorage.setItem('samsung-roster-last-sync', JSON.stringify({
+        at: new Date().toISOString(),
+        count: res.count || 0,
+        source: res.source || 'SharePoint'
+      }));
+      if (window.Enterprise) window.Enterprise.updateRosterStatus({ ok: true, count: res.count || 0, source: res.source || 'SharePoint' });
+    }
+  } catch (error) {
+    if (window.Enterprise) window.Enterprise.updateRosterStatus({ ok: false, message: error.message });
+  }
+}
+
 const feedbackState = {
   selectedAgent: null,
   selectedAgents: new Set(),
@@ -2866,31 +2966,57 @@ function renderFeedbackHistory() {
   const list = $('#fc-history-list');
   if (!list) return;
   const agentName = feedbackState.selectedAgent?.agentName || '';
-  if (title) title.textContent = agentName ? `Message history for ${agentName}` : 'Message history';
+  if (title) title.textContent = agentName ? `Timeline — ${agentName}` : 'Message history';
 
-  const items = agentName
+  const items = (agentName
     ? feedbackState.history.filter(h => h.agentName === agentName)
-    : feedbackState.history;
+    : feedbackState.history)
+    .slice()
+    .sort((a, b) => new Date(b.sentAt || 0) - new Date(a.sentAt || 0));
 
   if (!items.length) {
-    list.innerHTML = '<div class="muted" style="font-size:12px;">No feedback messages sent for this recipient yet.</div>';
+    list.innerHTML = `<div class="muted" style="font-size:12px;">No feedback messages sent${agentName ? ` for ${escapeHtml(agentName)}` : ''} yet. Select an agent to see their sent and received timeline.</div>`;
     return;
   }
 
-  list.innerHTML = items.slice(0, 10).map((h) => `
-    <div class="activity-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <div>
-        <div><strong>${escapeHtml(h.dateLabel)}</strong> • ${escapeHtml(h.channel.toUpperCase())}</div>
-        <div class="muted" style="font-size:11px;">${escapeHtml(h.subject)} — <span style="color:var(--${h.acknowledged ? 'green' : 'orange'})">${h.acknowledged ? 'acknowledged' : 'awaiting reply'}</span></div>
-      </div>
-      ${!h.acknowledged ? `<button type="button" class="btn ghost small fc-ack-btn" data-id="${escapeHtml(h.id)}">✓ Ack</button>` : ''}
-    </div>`).join('');
+  const fmt = (iso) => iso
+    ? new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : '—';
+
+  list.innerHTML = `<div class="fc-timeline">${items.map((h) => {
+    const sentAt = h.sentAt || h.at || h.createdAt || null;
+    const ackAt = h.acknowledgedAt || (h.acknowledged ? sentAt : null);
+    return `
+      <div class="fc-timeline-item">
+        <div class="fc-timeline-rail">
+          <span class="fc-timeline-dot sent"></span>
+          <span class="fc-timeline-line"></span>
+          <span class="fc-timeline-dot ${ackAt ? 'received' : 'pending'}"></span>
+        </div>
+        <div class="fc-timeline-content">
+          <div class="fc-timeline-head">
+            <strong>${escapeHtml(h.subject)}</strong>
+            <span class="badge bg-gray">${escapeHtml(String(h.channel || 'teams').toUpperCase())}</span>
+          </div>
+          <div class="fc-timeline-row">
+            <span class="fc-timeline-label sent">Sent</span>
+            <span class="fc-timeline-time">${escapeHtml(fmt(sentAt))}</span>
+          </div>
+          <div class="fc-timeline-row">
+            <span class="fc-timeline-label ${ackAt ? 'received' : 'pending'}">${ackAt ? 'Received' : 'Awaiting'}</span>
+            <span class="fc-timeline-time">${ackAt ? escapeHtml(fmt(ackAt)) : 'No acknowledgement yet'}</span>
+          </div>
+          ${!h.acknowledged ? `<button type="button" class="btn ghost small fc-ack-btn" data-id="${escapeHtml(h.id)}">${icon('check')} Mark received</button>` : ''}
+        </div>
+      </div>`;
+  }).join('')}</div>`;
 
   list.querySelectorAll('.fc-ack-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const target = feedbackState.history.find(h => h.id === btn.dataset.id);
       if (target) {
         target.acknowledged = true;
+        target.acknowledgedAt = new Date().toISOString();
         saveFeedbackHistory();
         renderFeedbackKpis();
         renderFeedbackHistory();
@@ -3074,6 +3200,8 @@ function initFeedbackCentre() {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         agentName: agent.agentName,
         dateLabel: nowLabel,
+        sentAt: new Date().toISOString(),
+        acknowledgedAt: $('#fc-require-ack')?.checked ? null : new Date().toISOString(),
         channel: feedbackState.channel,
         subject: $('#fc-template-select')?.selectedOptions?.[0]?.textContent || 'Feedback',
         acknowledged: !$('#fc-require-ack')?.checked
@@ -3186,6 +3314,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initSharePointEvents();
   loadApprovals();
   loadRosterEmails();
+  autoSyncRosterEmails();
   initFeedbackCentre();
   initIntegrationsView();
   initAuthGate();

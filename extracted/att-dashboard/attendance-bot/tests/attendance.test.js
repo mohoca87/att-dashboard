@@ -269,10 +269,10 @@ const buffer = buildTestWorkbook();
 const parsed = parseWorkbook(buffer);
 const analysis = analyzeAttendance(parsed.records, []);
 
-test('Test 8 — Missing SEGER worksheet is handled with warning', () => {
-  assert.ok(parsed.missingSheets.includes('SEGER'));
+test('Test 8 — Missing SEGR worksheet is handled with warning', () => {
+  assert.ok(parsed.missingSheets.includes('SEGR'));
   assert.ok(
-    parsed.warnings.some((warning) => warning.includes('Missing authorized worksheet'))
+    parsed.warnings.some((warning) => warning.includes('Preferred worksheet(s) not found'))
   );
 });
 

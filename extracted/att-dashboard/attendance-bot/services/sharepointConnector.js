@@ -131,6 +131,22 @@ async function downloadLatestSharePointFile({ siteUrl, folderPath, filePattern, 
   };
 }
 
+async function resolveListId(siteId, listName, token) {
+  const url = `https://graph.microsoft.com/v1.0/sites/${encodeURIComponent(siteId)}/lists?$select=id,name,displayName&$top=200`;
+  const data = await graphFetchJson(url, token);
+  const lists = Array.isArray(data.value) ? data.value : [];
+  const wanted = String(listName || '').trim().toLowerCase();
+  const match = lists.find((list) =>
+    String(list.name || '').toLowerCase() === wanted ||
+    String(list.displayName || '').toLowerCase() === wanted
+  );
+  if (!match) {
+    const available = lists.map((list) => list.displayName || list.name).filter(Boolean).slice(0, 12);
+    throw new Error(`SharePoint list "${listName}" was not found. Available lists: ${available.join(', ') || 'none'}.`);
+  }
+  return match.id;
+}
+
 async function fetchRosterEmails({
   siteUrl = 'https://sitel.sharepoint.com/sites/RomaniaWFME',
   listName = 'Samsung Agents Roster',
@@ -143,7 +159,8 @@ async function fetchRosterEmails({
 
   const { hostname, sitePath } = parseSharePointSiteUrl(siteUrl);
   const siteId = await resolveSiteId(hostname, sitePath, token);
-  const url = `https://graph.microsoft.com/v1.0/sites/${encodeURIComponent(siteId)}/lists/${encodeURIComponent(listName)}/items?expand=fields&$top=999`;
+  const listId = await resolveListId(siteId, listName, token);
+  const url = `https://graph.microsoft.com/v1.0/sites/${encodeURIComponent(siteId)}/lists/${encodeURIComponent(listId)}/items?expand=fields&$top=999`;
   const data = await graphFetchJson(url, token);
   const items = Array.isArray(data.value) ? data.value : [];
 
@@ -151,9 +168,11 @@ async function fetchRosterEmails({
   for (const item of items) {
     const f = item.fields || {};
     const name =
-      f.AgentName || f.Agent_x0020_Name || f.FullName || f.Full_x0020_Name || f.Title || f.Name || '';
+      f.AgentName || f.Agent_x0020_Name || f.FullName || f.Full_x0020_Name ||
+      f.EmployeeName || f.Employee_x0020_Name || f.DisplayName || f.Title || f.Name || '';
     const email =
-      f.Email || f.WorkEmail || f.Work_x0020_Email || f.Mail || f.AgentEmail || f.Agent_x0020_Email || f.UPN || '';
+      f.Email || f.WorkEmail || f.Work_x0020_Email || f.Mail || f.AgentEmail ||
+      f.Agent_x0020_Email || f.Work_x0020_Email_x0020_Address || f.UPN || f.Email_x0020_Address || '';
     if (name && email && String(email).includes('@')) {
       roster[String(name).trim().toLowerCase()] = String(email).trim();
     }
@@ -161,7 +180,10 @@ async function fetchRosterEmails({
 
   return {
     count: Object.keys(roster).length,
-    roster
+    roster,
+    siteId,
+    listId,
+    source: 'SharePoint'
   };
 }
 
