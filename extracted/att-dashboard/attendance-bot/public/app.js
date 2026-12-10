@@ -33,6 +33,10 @@ const state = {
 
 function $(selector) { return document.querySelector(selector); }
 
+function icon(name, cls = '') {
+  return `<svg class="ico${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -51,7 +55,7 @@ function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem('sei-attendance-theme', theme);
   const button = $('#theme-toggle');
-  if (button) button.innerHTML = theme === 'dark' ? '<span class="icon">☀️</span> Light Mode' : '<span class="icon">🌙</span> Dark Mode';
+  if (button) button.innerHTML = theme === 'dark' ? `<span class="icon">${icon('sun')}</span> Light Mode` : `<span class="icon">${icon('moon')}</span> Dark Mode`;
 }
 
 function initTheme() {
@@ -75,7 +79,7 @@ function updateNotifReadUI(warningsCount = null) {
     badge.className = `badge ${isRead ? 'bg-green' : 'bg-orange'}`;
   }
   if (btn) {
-    btn.textContent = isRead ? '↺ Mark as Unread' : '✓ Mark as Read';
+    btn.innerHTML = isRead ? `${icon('refresh')} Mark as Unread` : `${icon('check')} Mark as Read`;
   }
   if (bellCount) {
     if (warningsCount !== null) bellCount.dataset.count = String(warningsCount);
@@ -429,7 +433,7 @@ function findingCard(finding) {
       <div class="action-box"><div class="field-label">Recommended Action</div><div class="field-value">${escapeHtml(finding.action)}</div></div>
       <div class="card-actions-row">
         <button class="btn secondary copy-btn" data-id="${finding.id}">Copy Message</button>
-        <button class="btn secondary teams-card-btn" data-id="${finding.id}">💬 Send to Teams</button>
+        <button class="btn secondary teams-card-btn" data-id="${finding.id}">${icon('send')} Send to Teams</button>
       </div>
     </article>`;
 }
@@ -652,7 +656,7 @@ function renderAlerts(summary) {
   }
 
   if (!alerts.length) {
-    container.innerHTML = '<div class="muted" style="font-size:13px;">✓ All clear — no critical attendance alerts.</div>';
+    container.innerHTML = '<div class="muted" style="font-size:13px;">All clear — no critical attendance alerts.</div>';
     return;
   }
 
@@ -719,8 +723,8 @@ function renderSpotlight(finding) {
       <button type="button" class="btn secondary small spotlight-reject-btn" data-id="${finding.id}" style="color:var(--red);">✕ Not Approve</button>
     </div>
     <div class="card-actions-row" style="margin-top:6px;">
-      <button type="button" class="btn secondary small copy-btn" data-id="${finding.id}">📋 Copy</button>
-      <button type="button" class="btn primary small teams-card-btn" data-id="${finding.id}">💬 Teams</button>
+      <button type="button" class="btn secondary small copy-btn" data-id="${finding.id}">${icon('copy')} Copy</button>
+      <button type="button" class="btn primary small teams-card-btn" data-id="${finding.id}">${icon('send')} Teams</button>
     </div>`;
 }
 
@@ -776,8 +780,8 @@ function renderFindingsTable(findings) {
         <td style="white-space:nowrap;">
           <button type="button" class="btn ghost small row-approve-btn" data-id="${f.id}" title="Approve" style="color:var(--green);">✓</button>
           <button type="button" class="btn ghost small row-reject-btn" data-id="${f.id}" title="Not Approve" style="color:var(--red);">✕</button>
-          <button type="button" class="btn ghost small copy-btn" data-id="${f.id}" title="Copy">📋</button>
-          <button type="button" class="btn ghost small teams-card-btn" data-id="${f.id}" title="Send to Teams">💬</button>
+          <button type="button" class="btn ghost small copy-btn" data-id="${f.id}" title="Copy">${icon('copy')}</button>
+          <button type="button" class="btn ghost small teams-card-btn" data-id="${f.id}" title="Send to Teams">${icon('send')}</button>
           <button type="button" class="btn ghost small card-dismiss-btn" data-id="${f.id}" title="Dismiss">×</button>
         </td>
       </tr>`;
@@ -913,7 +917,7 @@ async function uploadWorkbook() {
   } finally {
     if (uploadBtn) {
       uploadBtn.classList.remove('loading');
-      uploadBtn.innerHTML = '<span class="icon">⚡</span> Upload &amp; Analyze';
+      uploadBtn.innerHTML = `${icon('upload')} Upload &amp; Analyze`;
     }
   }
 }
@@ -1921,7 +1925,7 @@ function initTeamsEvents() {
           feedback.innerHTML = `✓ Opened Teams chat for <strong>${escapeHtml(deepLinks[0].target)}</strong>. Press Enter in Teams to send!`;
         } else {
           const linksHtml = deepLinks.map((d) =>
-            `<a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn secondary small" style="text-decoration:none;">💬 Open ${escapeHtml(d.target)}</a>`
+            `<a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn secondary small" style="text-decoration:none;">${icon('send')} Open ${escapeHtml(d.target)}</a>`
           ).join(' ');
           feedback.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;"><span>Click to open each chat:</span>${linksHtml}</div>`;
         }
@@ -1993,7 +1997,7 @@ function initTeamsEvents() {
                 <strong>${escapeHtml(tlName)}</strong>
                 <div class="muted" style="font-size:12px;">${tlFindings.length} item(s) ${email ? `• ${escapeHtml(email)}` : ''}</div>
               </div>
-              <button type="button" class="btn secondary small deeplink-copy-btn" data-msg="${escapeHtml(msg)}">📋 Copy</button>
+              <button type="button" class="btn secondary small deeplink-copy-btn" data-msg="${escapeHtml(msg)}">${icon('copy')} Copy</button>
               ${linkHtml}
             </div>`);
         }
@@ -2002,7 +2006,7 @@ function initTeamsEvents() {
           btn.addEventListener('click', async () => {
             await copyText(btn.dataset.msg || '');
             btn.textContent = 'Copied!';
-            setTimeout(() => { btn.textContent = '📋 Copy'; }, 1800);
+            setTimeout(() => { btn.innerHTML = `${icon('copy')} Copy`; }, 1800);
           });
         });
       }
@@ -2200,7 +2204,7 @@ function renderAccessUsersList() {
           <span class="badge ${isActive ? 'bg-green' : 'bg-red'}" style="margin-left:6px;">${isActive ? 'Active' : 'Disabled'}</span>
           <div class="muted" style="font-size:11px;">${escapeHtml(scope)} • Perms: ${escapeHtml(enabledPerms || 'none')}</div>
         </div>
-        <button type="button" class="btn secondary small acc-edit-user" data-index="${idx}">✏️ Edit</button>
+        <button type="button" class="btn secondary small acc-edit-user" data-index="${idx}">${icon('edit')} Edit</button>
         <button type="button" class="btn ghost small acc-toggle-user" data-index="${idx}">${isActive ? 'Disable' : 'Enable'}</button>
         <button type="button" class="btn ghost small acc-delete-user" data-index="${idx}">Delete</button>
       </div>`;
@@ -2235,7 +2239,7 @@ function renderAccessPageTable() {
         <td>${escapeHtml(approvalLabel)}</td>
         <td><span class="badge ${isActive ? 'bg-green' : 'bg-red'}">${isActive ? 'Active' : 'Disabled'}</span></td>
         <td style="white-space:nowrap;">
-          <button type="button" class="btn secondary small acc-edit-user" data-index="${idx}">✏️ Edit</button>
+          <button type="button" class="btn secondary small acc-edit-user" data-index="${idx}">${icon('edit')} Edit</button>
           <button type="button" class="btn ghost small acc-toggle-user" data-index="${idx}">${isActive ? 'Disable' : 'Enable'}</button>
           <button type="button" class="btn ghost small acc-delete-user" data-index="${idx}">Delete</button>
         </td>
