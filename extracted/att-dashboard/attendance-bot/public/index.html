@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Samsung Attendance — Workforce Overview</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231e40c9'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='15' font-weight='700' fill='white' text-anchor='middle'%3ESA%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="styles.css?v=24" />
+    <link rel="stylesheet" href="styles.css?v=25" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -106,11 +106,6 @@
           <button type="button" class="nav-item active" data-nav="overview">
             <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-grid"></use></svg></span>
             <span>Overview</span>
-          </button>
-          <button type="button" class="nav-item" data-nav="findings">
-            <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-list"></use></svg></span>
-            <span>Findings</span>
-            <span class="nav-badge" id="nav-findings-badge">0</span>
           </button>
           <button type="button" class="nav-item" data-nav="approvals">
             <span class="nav-icon"><svg class="ico" aria-hidden="true"><use href="#i-check-circle"></use></svg></span>
@@ -397,10 +392,11 @@
           <div id="view-findings" class="view-section hidden">
           <section class="page-header-bar">
             <div>
-              <div class="breadcrumb">Workforce / <span id="findings-breadcrumb">Findings</span></div>
+              <div class="breadcrumb">Workforce / <span id="findings-breadcrumb">Approvals</span></div>
               <div class="page-title-row">
-                <h1 id="findings-page-title">Attendance Findings</h1>
+                <h1 id="findings-page-title">Approval Centre</h1>
               </div>
+              <div class="page-subtitle">Review exceptions, record TL and WFM decisions, and track approved versus not approved cases.</div>
             </div>
           </section>
 
@@ -412,9 +408,9 @@
             <div class="panel workspace-main-panel">
               <div class="workspace-tabs-row">
                 <div class="tabs" style="margin:0;border:none;padding:0;">
-                  <button class="tab-btn active" data-tab="all">All <span class="tab-pill" id="tab-count-all">0</span></button>
-                  <button class="tab-btn" data-tab="pending">Pending <span class="tab-pill warn" id="tab-count-pending">0</span></button>
+                  <button class="tab-btn active" data-tab="pending">Pending <span class="tab-pill warn" id="tab-count-pending">0</span></button>
                   <button class="tab-btn" data-tab="approved">Approved <span class="tab-pill ok" id="tab-count-approved">0</span></button>
+                  <button class="tab-btn" data-tab="rejected">Not approved <span class="tab-pill" id="tab-count-rejected">0</span></button>
                 </div>
 
                 <div class="view-mode-toggle">
@@ -432,7 +428,7 @@
                       id="findings-quick-search"
                       type="text"
                       class="quick-search-input"
-                      placeholder="Search findings by agent, TL, or comment..."
+                      placeholder="Search approvals by agent, TL, or comment..."
                     />
                     <select id="findings-sort" class="select-input" title="Sort findings">
                       <option value="default">Sort: Default</option>
@@ -659,54 +655,65 @@
 
           <!-- VIEW: MESSAGES -->
           <div id="view-messages" class="view-section hidden">
-            <section class="page-header-bar">
+            <section class="page-header-bar msg-page-head">
               <div>
                 <div class="breadcrumb">Workforce / Messages</div>
                 <div class="page-title-row">
                   <h1>Team Messages</h1>
                 </div>
-                <div class="page-subtitle">Direct conversations with Team Leaders and the WFM desk.</div>
+                <div class="page-subtitle">A shared WFM Desk for Team Leaders and direct conversations with every dashboard user.</div>
               </div>
               <div class="toolbar-actions">
-                <span class="live-pill"><span class="live-dot"></span> Connected</span>
+                <span class="live-pill"><span class="live-dot"></span> Live</span>
                 <button type="button" class="btn secondary small" id="msg-sound-toggle" title="Toggle notification sound">
                   <svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg> <span id="msg-sound-label">Sound on</span>
                 </button>
+                <span id="msg-admin-tools" class="msg-admin-tools"></span>
               </div>
             </section>
 
             <section class="messages-shell panel">
               <aside class="msg-contacts">
                 <div class="msg-contacts-head">
-                  <h3 class="chart-title" style="margin:0;">Conversations</h3>
-                  <button type="button" class="btn ghost small icon-only-btn" id="msg-new-btn" aria-label="New conversation">+</button>
+                  <div>
+                    <span class="msg-eyebrow">Inbox</span>
+                    <h3 class="chart-title" style="margin:2px 0 0;">Conversations</h3>
+                  </div>
+                  <button type="button" class="btn ghost small icon-only-btn msg-new-btn" id="msg-new-btn" aria-label="New conversation" title="New conversation">+</button>
                 </div>
-                <input id="msg-contact-search" type="text" class="quick-search-input" placeholder="Search people..." />
+                <div class="msg-contact-search-wrap">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#i-search"></use></svg>
+                  <input id="msg-contact-search" type="text" class="quick-search-input" placeholder="Search people..." />
+                </div>
                 <div id="msg-contacts-list" class="msg-contacts-list"></div>
+                <div class="msg-contacts-foot">
+                  <span class="msg-secure-dot"></span>
+                  Decisions and chats are saved for your team.
+                </div>
               </aside>
               <div class="msg-thread-wrap">
                 <div class="msg-thread-head">
                   <div class="msg-thread-person">
-                    <div class="msg-avatar" id="msg-thread-avatar">WF</div>
+                    <div class="msg-avatar msg-avatar-lg" id="msg-thread-avatar">WF</div>
                     <div style="min-width:0;">
                       <div class="msg-thread-name" id="msg-thread-name">WFM Desk</div>
-                      <div class="msg-thread-status" id="msg-thread-status">Operations support</div>
+                      <div class="msg-thread-status" id="msg-thread-status"><span class="msg-online-dot"></span> Workforce operations support</div>
                     </div>
                   </div>
                   <div class="msg-thread-actions">
-                    <button type="button" class="btn ghost small" id="msg-call-btn" title="Start a Teams call">
-                      <svg class="ico" aria-hidden="true"><use href="#i-link"></use></svg> Teams
-                    </button>
+                    <span class="msg-thread-chip">Saved conversation</span>
                   </div>
                 </div>
                 <div id="msg-messages" class="msg-messages"></div>
                 <div class="msg-composer">
-                <textarea id="msg-input" rows="1" placeholder="Write a message..."></textarea>
-                  <button type="button" class="btn primary small" id="msg-send-btn">
-                    <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg> Send
-                  </button>
+                  <div class="msg-composer-box">
+                    <textarea id="msg-input" rows="1" placeholder="Write a message to your team..."></textarea>
+                    <button type="button" class="btn primary small msg-send-btn" id="msg-send-btn" title="Send message">
+                      <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg> Send
+                    </button>
+                  </div>
                 </div>
-                <div class="muted" style="font-size:11px;margin-top:6px;" id="msg-delivery-hint">Enter to send, Shift+Enter for a new line.</div>
+                <div class="muted msg-delivery-hint" id="msg-delivery-hint">Enter to send, Shift+Enter for a new line.</div>
               </div>
             </section>
           </div> <!-- /#view-messages -->
@@ -808,10 +815,13 @@
               </div>
               <div class="toolbar-actions">
                 <select id="trend-lob" class="select-input"><option value="">All LOBs</option></select>
+                <select id="trend-year" class="select-input" title="Attendance year"></select>
                 <input type="month" id="trend-month" class="select-input" />
                 <select id="trend-range" class="select-input">
                   <option value="6">Last 6 months</option>
                   <option value="12">Last 12 months</option>
+                  <option value="18">Last 18 months</option>
+                  <option value="24">Last 24 months</option>
                   <option value="1">Selected month only</option>
                 </select>
                 <button type="button" class="btn primary small" id="trend-load-btn">
@@ -1584,10 +1594,19 @@
           </div>
           <div class="notif-section">
             <div class="notif-section-head">
-              <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-check-circle"></use></svg> Approval notifications</h3>
+              <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-check-circle"></use></svg> Team notifications</h3>
+              <span class="muted" style="font-size:11px;">Shared across TL and WFM</span>
+            </div>
+            <div id="server-notifications" class="activity-list">
+              <div class="activity-item"><span class="muted">No team notifications yet.</span></div>
+            </div>
+          </div>
+          <div class="notif-section">
+            <div class="notif-section-head">
+              <h3 class="chart-title" style="margin:0;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-clock"></use></svg> This device</h3>
             </div>
             <div id="approval-notifications" class="activity-list">
-              <div class="activity-item"><span class="muted">No approval notifications yet.</span></div>
+              <div class="activity-item"><span class="muted">No local notifications yet.</span></div>
             </div>
           </div>
         </div>
@@ -1640,8 +1659,8 @@
     <div id="msg-popup-stack" class="msg-popup-stack" aria-live="polite"></div>
     <div id="app-toast-stack" class="app-toast-stack" aria-live="polite"></div>
 
-    <link rel="stylesheet" href="enterprise.css?v=4" />
-    <script src="app.js?v=24"></script>
-    <script src="enterprise.js?v=4"></script>
+    <link rel="stylesheet" href="enterprise.css?v=5" />
+    <script src="app.js?v=26"></script>
+    <script src="enterprise.js?v=6"></script>
   </body>
 </html>

@@ -561,9 +561,11 @@
   /* ---------- Messages ---------- */
   const chat = {
     threads: [],
+    directory: [],
     activeId: '',
     messages: [],
     user: '',
+    role: 'WFM',
     lastPoll: new Date().toISOString(),
     sound: localStorage.getItem('samsung-msg-sound') !== 'off',
     audio: null,
@@ -624,13 +626,40 @@
     setTimeout(close, 10000);
   }
 
+  function decorateThreads(threads) {
+    const admin = !state.currentUser;
+    const out = [];
+    for (const thread of threads || []) {
+      if (thread.id !== 'wfm-desk') {
+        out.push(thread);
+        continue;
+      }
+      if (chat.role === 'TL') {
+        out.push({ ...thread, name: 'WFM Desk', subtitle: 'Workforce operations support' });
+      } else if (admin) {
+        out.push({ ...thread, name: 'WFM Desk', subtitle: 'Shared WFM and Team Leader conversation' });
+        out.push({ ...thread, id: 'team-leaders', name: 'Team Leaders', subtitle: 'Team Leader group conversation', unread: 0 });
+      } else {
+        out.push({ ...thread, name: 'Team Leaders', subtitle: 'Team Leader group conversation' });
+      }
+    }
+    return out;
+  }
+
   async function loadThreads() {
     try {
-      const data = await apiFetch(`/api/chat/threads?user=${encodeURIComponent(chat.user)}`);
-      chat.threads = data.threads || [];
+      const data = await apiFetch(`/api/chat/threads?user=${encodeURIComponent(chat.user)}&role=${encodeURIComponent(chat.role)}`);
+      chat.threads = decorateThreads(data.threads || []);
       updateUnreadBadge(chat.threads.reduce((sum, thread) => sum + (thread.unread || 0), 0));
       renderContacts();
     } catch (error) { /* offline */ }
+  }
+
+  async function loadDirectory() {
+    const admin = state.currentUser ? '0' : '1';
+    const data = await apiFetch(`/api/chat/directory?user=${encodeURIComponent(chat.user)}&role=${encodeURIComponent(chat.role)}&admin=${admin}`);
+    chat.directory = Array.isArray(data.contacts) ? data.contacts : [];
+    return chat.directory;
   }
 
   function updateUnreadBadge(count) {
@@ -653,12 +682,12 @@
     }
     list.innerHTML = threads.map((thread) => `
       <button type="button" class="msg-contact ${thread.id === chat.activeId ? 'active' : ''}" data-id="${esc(thread.id)}">
-        <span class="msg-avatar">${esc(thread.name.split(/\s+/).map((p) => p[0] || '').join('').slice(0, 2).toUpperCase())}</span>
+        <span class="msg-avatar ${thread.role === 'WFM' ? 'msg-avatar-wfm' : ''}">${esc(thread.name.split(/\s+/).map((p) => p[0] || '').join('').slice(0, 2).toUpperCase())}<span class="msg-presence"></span></span>
         <span class="msg-contact-copy">
           <strong>${esc(thread.name)}</strong>
           <small>${esc(thread.lastMessage?.text || thread.subtitle || 'Start a conversation')}</small>
         </span>
-        ${thread.unread ? `<span class="badge bg-orange">${thread.unread}</span>` : ''}
+        ${thread.unread ? `<span class="msg-unread">${thread.unread}</span>` : ''}
       </button>`).join('');
 
     list.querySelectorAll('.msg-contact').forEach((button) => {
@@ -674,7 +703,7 @@
     if ($('#msg-thread-avatar')) $('#msg-thread-avatar').textContent = (thread?.name || 'TL').split(/\s+/).map((p) => p[0] || '').join('').slice(0, 2).toUpperCase();
     renderContacts();
     try {
-      const data = await apiFetch(`/api/chat/messages?threadId=${encodeURIComponent(threadId)}&user=${encodeURIComponent(chat.user)}`);
+      const data = await apiFetch(`/api/chat/messages?threadId=${encodeURIComponent(threadId)}&user=${encodeURIComponent(chat.user)}&role=${encodeURIComponent(chat.role)}`);
       chat.messages = data.messages || [];
       renderMessages();
       if (thread) thread.unread = 0;
@@ -692,13 +721,25 @@
       list.innerHTML = '<div class="msg-empty">No messages yet. Say hello.</div>';
       return;
     }
-    list.innerHTML = chat.messages.map((message) => `
+    let previousDay = '';
+    list.innerHTML = chat.messages.map((message) => {
+      const when = new Date(message.at);
+      const day = when.toDateString();
+      const dayLabel = day === new Date().toDateString()
+        ? 'Today'
+        : when.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+      const separator = day !== previousDay ? `<div class="msg-day-sep"><span>${esc(dayLabel)}</span></div>` : '';
+      previousDay = day;
+      return `${separator}
       <div class="msg-bubble-row ${message.mine ? 'mine' : 'theirs'}">
+        ${message.mine ? '' : `<span class="msg-bubble-avatar">${esc(String(message.fromName || message.from || '?').split(/\s+/).map((p) => p[0] || '').join('').slice(0, 2).toUpperCase())}</span>`}
         <div class="msg-bubble">
+          ${message.mine ? '' : `<div class="msg-bubble-author">${esc(message.fromName || message.from || 'Teammate')}</div>`}
           <div class="msg-bubble-text">${esc(message.text)}</div>
-          <div class="msg-bubble-time">${new Date(message.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${message.mine ? ' · Sent' : ''}</div>
+          <div class="msg-bubble-time">${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${message.mine ? ' · Sent' : ''}</div>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     list.scrollTop = list.scrollHeight;
   }
 
@@ -711,7 +752,7 @@
     try {
       const data = await apiFetch('/api/chat/message', {
         method: 'POST',
-        body: JSON.stringify({ threadId: chat.activeId, from: chat.user, fromName: chat.user, text })
+        body: JSON.stringify({ threadId: chat.activeId, from: chat.user, fromName: chat.user, role: chat.role, text })
       });
       chat.messages.push({ ...data.message, mine: true });
       renderMessages();
@@ -726,9 +767,9 @@
     if (chat.pollTimer) clearInterval(chat.pollTimer);
     chat.pollTimer = setInterval(async () => {
       try {
-        const data = await apiFetch(`/api/chat/updates?user=${encodeURIComponent(chat.user)}&since=${encodeURIComponent(chat.lastPoll)}`);
+        const data = await apiFetch(`/api/chat/updates?user=${encodeURIComponent(chat.user)}&role=${encodeURIComponent(chat.role)}&since=${encodeURIComponent(chat.lastPoll)}`);
         chat.lastPoll = new Date().toISOString();
-        chat.threads = data.threads || chat.threads;
+        chat.threads = data.threads ? decorateThreads(data.threads) : chat.threads;
         updateUnreadBadge(data.unread || 0);
         renderContacts();
         for (const message of data.messages || []) {
@@ -746,6 +787,15 @@
 
   E.renderMessagesView = async function renderMessagesView() {
     chat.user = USER();
+    chat.role = ROLE();
+    // Signing in or out changes which shared conversation names are visible.
+    if (chat.loadedUser !== chat.user || chat.loadedRole !== chat.role) {
+      chat.loadedUser = chat.user;
+      chat.loadedRole = chat.role;
+      chat.threads = [];
+      chat.activeId = null;
+      chat.messages = [];
+    }
     if (!chat.threads.length) await loadThreads();
     renderContacts();
     if (chat.threads.length && !chat.activeId) {
@@ -756,16 +806,23 @@
     if (!chat.pollTimer) startPolling();
   };
 
-  E.openThreadFor = async function openThreadFor(nameOrId) {
-    const key = String(nameOrId || '').toLowerCase();
-    let thread = chat.threads.find((item) => item.id === key || item.name.toLowerCase() === key);
+  E.openThreadFor = async function openThreadFor(target) {
+    const contact = typeof target === 'object' && target
+      ? target
+      : { id: String(target || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: String(target || ''), role: 'TL' };
+    const key = String(contact.id || contact.name || '').toLowerCase();
+    let thread = chat.threads.find((item) => item.id === key || item.name.toLowerCase() === String(contact.name).toLowerCase());
     if (!thread) {
       try {
         const data = await apiFetch('/api/chat/thread', {
           method: 'POST',
           body: JSON.stringify({
-            id: key, name: nameOrId, subtitle: String(nameOrId).toLowerCase().includes('wfm') ? 'Workforce operations support' : 'Team Leader',
-            role: String(nameOrId).toLowerCase().includes('wfm') ? 'WFM' : 'TL'
+            id: key,
+            name: contact.name,
+            subtitle: contact.subtitle || (contact.role === 'WFM' ? 'WFM team member' : 'Team Leader'),
+            targetRole: contact.role || 'TL',
+            createdBy: chat.user,
+            createdByRole: chat.role
           })
         });
         thread = data.thread;
@@ -789,6 +846,7 @@
           threadId: thread.id,
           from: thread.name,
           fromName: thread.name,
+          role: thread.role || 'TL',
           text: 'Incoming test: can you review the latest exceptions before the 3pm call?'
         })
       });
@@ -824,35 +882,68 @@
       if (chat.sound) beep();
     });
     if ($('#msg-sound-label')) $('#msg-sound-label').textContent = chat.sound ? 'Sound on' : 'Sound off';
-    $('#msg-new-btn')?.addEventListener('click', () => {
-      const tls = (state.tls || []).filter((tl) => !chat.threads.some((thread) => thread.name === tl));
-      const body = tls.length
-        ? `<div class="new-chat-list">${tls.map((tl) => `<button type="button" class="btn secondary small new-chat-person" data-name="${esc(tl)}">${esc(tl)}</button>`).join('')}</div>
-           <label class="field" style="margin-top:12px;"><span class="field-label">Or message the WFM desk</span>
-           <button type="button" class="btn primary small new-chat-person" data-name="WFM Desk">WFM Desk</button></label>`
-        : '<div class="muted">No additional Team Leaders found. Upload a workbook to load TL names.</div>';
-      const modal = openModal({ title: 'New conversation', subtitle: 'Messages', body });
+
+    $('#msg-new-btn')?.addEventListener('click', async () => {
+      let contacts = [];
+      try {
+        contacts = await loadDirectory();
+      } catch (error) {
+        E.toast(error.message, 'warn');
+        return;
+      }
+      const visibleContacts = chat.role === 'TL'
+        ? contacts.filter((contact) => contact.id === 'wfm-desk')
+        : contacts;
+      const body = `
+        <div class="new-chat-intro">
+          ${chat.role === 'TL'
+            ? 'Team Leaders can raise questions with the shared WFM Desk. The WFM team sees the same conversation.'
+            : 'Choose a Team Leader or WFM user created in TL Users & Permissions. Every conversation is saved.'}
+        </div>
+        <div class="msg-contact-search-wrap" style="margin:12px 0;">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#i-search"></use></svg>
+          <input id="new-chat-search" class="quick-search-input" type="text" placeholder="Search dashboard users..." />
+        </div>
+        <div class="new-chat-list" id="new-chat-list">
+          ${visibleContacts.map((contact, index) => `
+            <button type="button" class="new-chat-person" data-index="${index}">
+              <span class="msg-avatar ${contact.role === 'WFM' ? 'msg-avatar-wfm' : ''}">${esc(String(contact.name || '?').split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase())}</span>
+              <span class="msg-contact-copy">
+                <strong>${esc(contact.name)}</strong>
+                <small>${esc(contact.subtitle || contact.role)}</small>
+              </span>
+              <span class="badge ${contact.role === 'WFM' ? 'bg-blue' : 'bg-gray'}">${esc(contact.role)}</span>
+            </button>`).join('') || '<div class="muted">No dashboard users found yet. Create users in TL Users &amp; Permissions.</div>'}
+        </div>`;
+      const modal = openModal({ title: 'New conversation', subtitle: 'Team Messages', body });
+      const search = modal.backdrop.querySelector('#new-chat-search');
+      const list = modal.backdrop.querySelector('#new-chat-list');
+      search?.addEventListener('input', () => {
+        const query = search.value.trim().toLowerCase();
+        list.querySelectorAll('.new-chat-person').forEach((button) => {
+          const contact = visibleContacts[Number(button.dataset.index)];
+          button.classList.toggle('hidden', Boolean(query) && !`${contact.name} ${contact.subtitle}`.toLowerCase().includes(query));
+        });
+      });
       modal.backdrop.querySelectorAll('.new-chat-person').forEach((button) => {
         button.addEventListener('click', () => {
+          const contact = visibleContacts[Number(button.dataset.index)];
           modal.close();
-          E.openThreadFor(button.dataset.name);
+          E.openThreadFor(contact);
         });
       });
     });
-    $('#msg-call-btn')?.addEventListener('click', () => {
-      const thread = chat.threads.find((item) => item.id === chat.activeId);
-      const email = getAgentEmail(thread?.name || '');
-      if (email) window.open(`https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(email)}`, '_blank', 'noopener');
-      else E.toast('No roster email saved for this person yet.', 'warn');
-    });
-    const testButton = document.createElement('button');
-    testButton.type = 'button';
-    testButton.className = 'btn ghost small';
-    testButton.id = 'msg-test-alert';
-    testButton.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg> Test alert';
-    testButton.title = 'Simulate an incoming message';
-    testButton.addEventListener('click', E.simulateIncoming);
-    $('.msg-thread-actions')?.appendChild(testButton);
+
+    if (!state.currentUser) {
+      const testButton = document.createElement('button');
+      testButton.type = 'button';
+      testButton.className = 'btn ghost small';
+      testButton.id = 'msg-test-alert';
+      testButton.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg> Test alert';
+      testButton.title = 'Simulate an incoming message (admin only)';
+      testButton.addEventListener('click', E.simulateIncoming);
+      $('#msg-admin-tools')?.appendChild(testButton);
+    }
   }
 
   /* ---------- Reports ---------- */
@@ -977,9 +1068,11 @@
     if (table) {
       table.innerHTML = `
         <table class="trend-table">
-          <thead><tr><th>Month</th><th>Exceptions</th><th>Late IN</th><th>Early OUT</th><th>Overtime</th><th>Breaks</th><th>Outage</th><th>Agents</th></tr></thead>
-          <tbody>${months.map((month) => `<tr>
-            <td>${esc(month.label)}</td><td>${Number(month.exceptions || 0)}</td><td>${Number(month.lateIn || 0)}</td>
+          <thead><tr><th>Month</th><th>Files</th><th>Exceptions</th><th>Late IN</th><th>Early OUT</th><th>Overtime</th><th>Breaks</th><th>Outage</th><th>Agents</th></tr></thead>
+          <tbody>${months.map((month) => `<tr class="${month.missing ? 'trend-missing-row' : ''}">
+            <td>${esc(month.label)}${month.cached ? ' <span class="badge bg-gray">cached</span>' : ''}</td>
+            <td>${Number(month.files || 0)}</td>
+            <td>${Number(month.exceptions || 0)}</td><td>${Number(month.lateIn || 0)}</td>
             <td>${Number(month.earlyOut || 0)}</td><td>${Number(month.overtime || 0)}</td>
             <td>${Number(month.lateBreaks || 0)}</td><td>${Number(month.outage || 0)}</td><td>${Number(month.agents || 0)}</td>
           </tr>`).join('')}</tbody>
@@ -989,14 +1082,15 @@
 
   async function loadTrends() {
     const lob = $('#trend-lob')?.value || '';
-    const month = $('#trend-month')?.value || new Date().toISOString().slice(0, 7);
+    const year = $('#trend-year')?.value || '';
+    const month = $('#trend-month')?.value || `${year || new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
     const range = $('#trend-range')?.value || '6';
     const status = $('#trend-source-text');
-    if (status) status.textContent = 'Loading attendance data…';
+    if (status) status.textContent = `Loading ${range} month(s) of attendance files…`;
     try {
       const data = await apiFetch('/api/trends', {
         method: 'POST',
-        body: JSON.stringify({ lob, month, range, uploadId: state.uploadId, records: state.records })
+        body: JSON.stringify({ lob, month, range, year, uploadId: state.uploadId, records: state.records })
       });
       renderTrendsResult(data);
     } catch (error) {
@@ -1016,8 +1110,18 @@
       select.innerHTML = '<option value="">All LOBs</option>' + (state.lobs || []).map((lob) => `<option value="${esc(lob)}">${esc(lob)}</option>`).join('');
       if (current && (state.lobs || []).includes(current)) select.value = current;
     }
-    if ($('#trend-month') && !$('#trend-month').value) {
-      $('#trend-month').value = new Date().toISOString().slice(0, 7);
+    const monthInput = $('#trend-month');
+    if (monthInput && !monthInput.value) {
+      monthInput.value = new Date().toISOString().slice(0, 7);
+    }
+    const yearSelect = $('#trend-year');
+    if (yearSelect) {
+      const selectedMonth = monthInput?.value || new Date().toISOString().slice(0, 7);
+      const selectedYear = selectedMonth.slice(0, 4);
+      const thisYear = new Date().getFullYear();
+      yearSelect.innerHTML = [thisYear + 1, thisYear, thisYear - 1, thisYear - 2, thisYear - 3]
+        .map((year) => `<option value="${year}">${year}</option>`).join('');
+      yearSelect.value = yearSelect.querySelector(`option[value="${selectedYear}"]`) ? selectedYear : String(thisYear);
     }
     if (!trendsBound) {
       trendsBound = true;
@@ -1025,6 +1129,12 @@
       $('#trend-lob')?.addEventListener('change', loadTrends);
       $('#trend-range')?.addEventListener('change', loadTrends);
       $('#trend-month')?.addEventListener('change', loadTrends);
+      $('#trend-year')?.addEventListener('change', () => {
+        const year = $('#trend-year')?.value;
+        const currentMonth = ($('#trend-month')?.value || '').slice(5, 7) || String(new Date().getMonth() + 1).padStart(2, '0');
+        if ($('#trend-month')) $('#trend-month').value = `${year}-${currentMonth}`;
+        loadTrends();
+      });
     }
   };
 
@@ -1081,6 +1191,8 @@
           })
         });
         state.rosterEmails = data.roster || {};
+        if (window.applyRosterCache) window.applyRosterCache(data.roster || {}, data.count || 0);
+        if (window.saveRosterLocalCache) window.saveRosterLocalCache(data.roster || {}, data.source || 'SharePoint');
         E.updateRosterStatus({ ok: true, count: data.count || 0, source: data.source || 'SharePoint' });
         localStorage.setItem('samsung-roster-last-sync', JSON.stringify({ at: new Date().toISOString(), count: data.count || 0, source: data.source || 'SharePoint' }));
         const cached = String(data.source || '').toLowerCase() === 'cache';

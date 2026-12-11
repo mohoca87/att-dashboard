@@ -30,13 +30,20 @@ const {
   loadApprovals,
   saveApprovals,
   loadRosterEmails,
-  saveRosterEmails
+  saveRosterEmails,
+  loadTrendsCache,
+  saveTrendsCache
 } = require('./services/cloudStore');
 const {
   testSharePointConnection,
+  listMatchingSharePointFiles,
+  listAllMatchingSharePointFiles,
   downloadLatestSharePointFile,
+  downloadSharePointFile,
   fetchRosterEmails
 } = require('./services/sharepointConnector');
+const { addNotification, listNotifications, markRead } = require('./services/notificationStore');
+const { getProxy } = require('./services/httpClient');
 const chatStore = require('./services/chatStore');
 
 const app = express();
@@ -98,7 +105,14 @@ function resolveSessionData(body = {}) {
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', time: new Date().toISOString() });
+  let proxy = null;
+  try {
+    const info = getProxy(new URL('https://graph.microsoft.com'));
+    proxy = info ? `${info.hostname}:${info.port}` : 'direct';
+  } catch (error) {
+    proxy = 'unknown';
+  }
+  res.json({ status: 'ok', time: new Date().toISOString(), network: { proxy, tlsRelaxed: process.env.ALLOW_INSECURE_TLS !== '0' } });
 });
 
 app.post('/api/upload', upload.single('file'), async (req, res) => {
@@ -133,13 +147,25 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       warnings: parsed.warnings,
       lobs,
       tls,
-      records: parsed.records
+      records: parsed.records,
+      source: 'Manual upload'
     };
 
     const saveResult = await saveLatestUpload(latestPayload);
+    await saveTrendsCache({}).catch(() => {});
+    await addNotification({
+      type: 'report_uploaded',
+      audience: 'ALL',
+      title: 'New attendance report uploaded',
+      body: `${req.file.originalname} is now available for TL and WFM review.`,
+      actor: 'Admin upload',
+      meta: { uploadId, fileName: req.file.originalname, reportDate: parsed.reportDate, revision: saveResult.revision }
+    }).catch(() => {});
 
     return res.json({
       ...latestPayload,
+      revision: saveResult.revision,
+      savedAt: saveResult.savedAt,
       cloudSaved: Boolean(saveResult?.savedToGitHub),
       summary: analysis.summary
     });
@@ -162,9 +188,15 @@ app.post('/api/latest/sync', async (req, res) => {
       warnings,
       lobs,
       tls,
-      records
+      records,
+      source: 'Workbook sync'
     });
-    return res.json({ ok: true, cloudSaved: Boolean(saveResult?.savedToGitHub) });
+    return res.json({
+      ok: true,
+      revision: saveResult.revision,
+      savedAt: saveResult.savedAt,
+      cloudSaved: Boolean(saveResult?.savedToGitHub)
+    });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -181,6 +213,26 @@ app.get('/api/latest', async (req, res) => {
       available: true,
       ...latest,
       summary: analysis.summary
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/latest/meta', async (req, res) => {
+  try {
+    const latest = await loadLatestUpload();
+    if (!latest || !Array.isArray(latest.records)) {
+      return res.json({ available: false });
+    }
+    return res.json({
+      available: true,
+      revision: latest.revision || '',
+      savedAt: latest.savedAt || '',
+      fileName: latest.fileName || '',
+      reportDate: latest.reportDate || '',
+      records: latest.records.length,
+      source: latest.source || ''
     });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -318,7 +370,7 @@ app.post('/api/export', (req, res) => {
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tlRows), 'TL Breakdown');
 
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(findingRows), 'Findings');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(findingRows), 'Approvals');
 
     const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -514,7 +566,7 @@ app.post('/api/sharepoint/save', async (req, res) => {
       checkInterval: String(incoming.checkInterval || 'hourly'),
       autoImport: Boolean(incoming.autoImport),
       notifyOnFailure: Boolean(incoming.notifyOnFailure),
-      graphToken: String(incoming.graphToken || '').trim(),
+      graphToken: String(incoming.graphToken || sp.config?.graphToken || '').trim(),
       connected: Boolean(incoming.connected)
     };
     const nextState = { config: nextConfig, imports: sp.imports || [] };
@@ -573,9 +625,11 @@ async function processSharePointBuffer(fileName, buffer) {
     warnings: parsed.warnings,
     lobs,
     tls,
-    records: parsed.records
+    records: parsed.records,
+    source: 'SharePoint'
   };
-  await saveLatestUpload(latestPayload);
+  const saved = await saveLatestUpload(latestPayload);
+  await saveTrendsCache({}).catch(() => {});
 
   const sp = await loadSharePointState();
   const nextImports = [
@@ -583,8 +637,16 @@ async function processSharePointBuffer(fileName, buffer) {
     ...(sp.imports || [])
   ].slice(0, 20);
   await saveSharePointState({ config: sp.config, imports: nextImports });
+  await addNotification({
+    type: 'report_uploaded',
+    audience: 'ALL',
+    title: 'New attendance report imported',
+    body: `${fileName} was imported from SharePoint and is ready for TL and WFM review.`,
+    actor: 'SharePoint auto-import',
+    meta: { uploadId, fileName, reportDate: parsed.reportDate, revision: saved.revision }
+  }).catch(() => {});
 
-  return { ...latestPayload, summary: analysis.summary, imports: nextImports };
+  return { ...latestPayload, revision: saved.revision, savedAt: saved.savedAt, summary: analysis.summary, imports: nextImports };
 }
 
 app.post('/api/sharepoint/import', async (req, res) => {
@@ -626,7 +688,16 @@ app.post('/api/sharepoint/webhook-import', async (req, res) => {
 app.get('/api/sharepoint/roster', async (req, res) => {
   try {
     const roster = await loadRosterEmails();
-    return res.json({ ok: true, count: Object.keys(roster).length, roster });
+    return res.json({ ok: true, count: Object.keys(roster).length, roster, source: 'cache' });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/roster', async (req, res) => {
+  try {
+    const roster = await loadRosterEmails();
+    return res.json({ ok: true, count: Object.keys(roster).length, roster, source: 'cache' });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -644,7 +715,7 @@ app.post('/api/sharepoint/roster', async (req, res) => {
         }
       }
       await saveRosterEmails(merged);
-      return res.json({ ok: true, count: Object.keys(merged).length, roster: merged, source: 'Manual' });
+      return res.json({ ok: true, count: Object.keys(merged).length, roster: merged, source: 'Manual', syncedAt: new Date().toISOString() });
     }
 
     const sp = await loadSharePointState();
@@ -664,6 +735,28 @@ app.post('/api/sharepoint/roster', async (req, res) => {
       throw new Error('A Microsoft Graph token is required. Add MS_GRAPH_TOKEN to the server environment or paste one in Integrations → Samsung Agents Roster.');
     }
 
+    // Keep the token in the SharePoint config after the first successful use so
+    // roster syncs and workbook imports work without re-entering it.
+    if (graphToken) {
+      const baseConfig = sp.config || {
+        siteUrl: 'https://sitel.sharepoint.com/sites/RomaniaWFME',
+        folderPath: '/Samsung/WFM/Attendance WFM',
+        filePattern: 'Samsung Attendance *.xlsm',
+        checkInterval: 'hourly',
+        autoImport: true,
+        notifyOnFailure: true
+      };
+      await saveSharePointState({
+        config: {
+          ...baseConfig,
+          siteUrl: siteUrl || baseConfig.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME',
+          graphToken: token,
+          connected: true
+        },
+        imports: sp.imports || []
+      }).catch(() => {});
+    }
+
     const result = await fetchRosterEmails({
       siteUrl: siteUrl || sp.config?.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME',
       listName,
@@ -675,6 +768,7 @@ app.post('/api/sharepoint/roster', async (req, res) => {
       ok: true,
       count: Object.keys(merged).length,
       roster: merged,
+      scanned: result.scanned,
       source: 'SharePoint',
       syncedAt: new Date().toISOString()
     });
@@ -706,7 +800,7 @@ app.post('/api/findings/approval', async (req, res) => {
   try {
     const { keys = [], approved = true, by = 'Admin', role = 'WFM', decision } = req.body || {};
     if (!Array.isArray(keys) || !keys.length) {
-      return res.status(400).json({ error: 'No finding keys provided.' });
+      return res.status(400).json({ error: 'No approval keys provided.' });
     }
     const finalDecision = decision === 'reject' || decision === 'approve'
       ? decision
@@ -749,6 +843,17 @@ app.post('/api/findings/approval', async (req, res) => {
       }
     }
     await saveApprovals(approvals);
+    const verb = finalDecision === 'approve' ? 'approved' : 'not approved';
+    await addNotification({
+      type: isTl ? 'approval_tl' : 'approval_wfm',
+      audience: isTl ? 'WFM' : 'TL',
+      title: `${isTl ? 'TL' : 'WFM'} ${verb} ${keys.length} exception(s)`,
+      body: isTl
+        ? `${by} submitted the first-stage decision. ${keys.length} exception(s) now need WFM final approval.`
+        : `${by} submitted the final decision. ${keys.length} exception(s) were ${verb}.`,
+      actor: by,
+      meta: { keys: keys.slice(0, 50), decision: finalDecision, role: isTl ? 'TL' : 'WFM', stage: isTl ? 'wfm_pending' : 'final' }
+    }).catch(() => {});
     return res.json({ ok: true, approvals, stage: isTl ? 'wfm_pending' : 'final' });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -756,10 +861,63 @@ app.post('/api/findings/approval', async (req, res) => {
 });
 
 /* ---------- Team chat ---------- */
+function chatRole(value) {
+  return String(value || 'WFM').toUpperCase() === 'TL' ? 'TL' : 'WFM';
+}
+
 app.get('/api/chat/threads', (req, res) => {
   try {
     const user = req.query.user || '';
-    return res.json({ ok: true, threads: chatStore.listThreads(user) });
+    const role = chatRole(req.query.role);
+    return res.json({ ok: true, threads: chatStore.listThreads(user, role) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/chat/directory', async (req, res) => {
+  try {
+    const role = chatRole(req.query.role);
+    const user = String(req.query.user || '').trim();
+    const isAdmin = String(req.query.admin || '') === '1';
+    const users = await loadUsers();
+    const roster = await loadRosterEmails().catch(() => ({}));
+    const wfmDesk = {
+      id: chatStore.WFM_THREAD_ID,
+      name: chatStore.WFM_PARTICIPANT,
+      role: 'WFM',
+      subtitle: 'Shared WFM and Team Leader conversation',
+      email: ''
+    };
+    const teamLeaders = {
+      id: chatStore.TEAM_LEADERS_THREAD_ID,
+      name: chatStore.TL_PARTICIPANT,
+      role: 'WFM',
+      subtitle: 'Team Leader group conversation',
+      email: ''
+    };
+    // Team Leaders see the WFM Desk. WFM users see the Team Leaders chat.
+    // Admins get both entry points to the shared conversation.
+    const contacts = role === 'TL'
+      ? [wfmDesk]
+      : (isAdmin ? [wfmDesk, teamLeaders] : [teamLeaders]);
+
+    if (role === 'WFM') {
+      for (const account of users) {
+        if (account.active === false) continue;
+        const name = String(account.displayName || account.username || '').trim();
+        if (!name || name.toLowerCase() === user.toLowerCase()) continue;
+        contacts.push({
+          id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          name,
+          role: chatRole(account.role),
+          subtitle: `${chatRole(account.role)} · @${account.username || name}`,
+          email: roster[name.toLowerCase()] || ''
+        });
+      }
+    }
+
+    return res.json({ ok: true, contacts });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -767,20 +925,46 @@ app.get('/api/chat/threads', (req, res) => {
 
 app.get('/api/chat/messages', (req, res) => {
   try {
-    const { threadId, user = '' } = req.query;
+    const { threadId, user = '', role = 'WFM' } = req.query;
     if (!threadId) return res.status(400).json({ error: 'threadId is required.' });
     const thread = chatStore.getThread(threadId);
     if (!thread) return res.status(404).json({ error: 'Conversation not found.' });
-    chatStore.markRead(threadId, user);
-    return res.json({ ok: true, thread, messages: chatStore.getMessages(threadId, user) });
+    if (!chatStore.canAccessThread(thread, role)) {
+      return res.status(403).json({ error: 'You do not have access to this conversation.' });
+    }
+    chatStore.markRead(threadId, user, role);
+    return res.json({ ok: true, thread, messages: chatStore.getMessages(threadId, user, role) });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return res.status(400).json({ error: error.message });
   }
 });
 
 app.post('/api/chat/thread', (req, res) => {
   try {
-    const thread = chatStore.ensureThread(req.body || {});
+    const body = req.body || {};
+    const requesterRole = chatRole(body.createdByRole || body.role);
+    if (requesterRole === 'TL') {
+      const thread = chatStore.ensureThread({
+        id: chatStore.WFM_THREAD_ID,
+        name: chatStore.WFM_PARTICIPANT,
+        subtitle: 'WFM team conversation',
+        role: 'WFM',
+        participants: [chatStore.WFM_PARTICIPANT, chatStore.TL_PARTICIPANT]
+      });
+      return res.json({ ok: true, thread });
+    }
+    const name = String(body.name || body.id || '').trim();
+    if (!name) return res.status(400).json({ error: 'A conversation name is required.' });
+    const targetRole = chatRole(body.targetRole || body.role);
+    const thread = chatStore.ensureThread({
+      id: body.id || name,
+      name,
+      subtitle: body.subtitle || (targetRole === 'WFM' ? 'WFM team member' : 'Team Leader'),
+      role: targetRole,
+      participants: [name, chatStore.WFM_PARTICIPANT],
+      createdBy: body.createdBy || '',
+      createdByRole: 'WFM'
+    });
     return res.json({ ok: true, thread });
   } catch (error) {
     return res.status(400).json({ error: error.message });
@@ -798,9 +982,9 @@ app.post('/api/chat/message', (req, res) => {
 
 app.post('/api/chat/read', (req, res) => {
   try {
-    const { threadId, user = '' } = req.body || {};
-    chatStore.markRead(threadId, user);
-    return res.json({ ok: true, unread: chatStore.unreadCount(user) });
+    const { threadId, user = '', role = 'WFM' } = req.body || {};
+    chatStore.markRead(threadId, user, role);
+    return res.json({ ok: true, unread: chatStore.unreadCount(user, role) });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -808,9 +992,30 @@ app.post('/api/chat/read', (req, res) => {
 
 app.get('/api/chat/updates', (req, res) => {
   try {
-    const { user = '', since = '' } = req.query;
-    const result = chatStore.updatesSince(user, since);
-    return res.json({ ok: true, messages: result.messages, threads: result.threads, unread: chatStore.unreadCount(user) });
+    const { user = '', since = '', role = 'WFM' } = req.query;
+    const result = chatStore.updatesSince(user, role, since);
+    return res.json({ ok: true, messages: result.messages, threads: result.threads, unread: chatStore.unreadCount(user, role) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+/* ---------- Cross-user notifications ---------- */
+app.get('/api/notifications', async (req, res) => {
+  try {
+    const { role = 'WFM', user = '', since = '', limit = 40 } = req.query;
+    const notifications = await listNotifications({ role, user, since, limit });
+    return res.json({ ok: true, notifications });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/notifications/read', async (req, res) => {
+  try {
+    const { ids = [], user = '' } = req.body || {};
+    await markRead({ ids, user });
+    return res.json({ ok: true });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -1018,7 +1223,7 @@ function parseMonthKey(value) {
 function monthSequence(endKey, count) {
   const { year, month } = parseMonthKey(endKey);
   const list = [];
-  const total = Math.max(1, Math.min(12, Number(count) || 6));
+  const total = Math.max(1, Math.min(24, Number(count) || 6));
   for (let offset = total - 1; offset >= 0; offset -= 1) {
     const date = new Date(year, month - 1 - offset, 1);
     list.push({
@@ -1031,11 +1236,92 @@ function monthSequence(endKey, count) {
   return list;
 }
 
-function monthFolderPath(rootFolder, year, month) {
-  const root = String(rootFolder || '/')
-    .replace(/\/\d{4}\/[^/]+\/?$/, '')
-    .replace(/\/+$/, '');
-  return `${root}/${year}/${String(month).padStart(2, '0')} ${MONTH_NAMES[month - 1]}`;
+function attendanceRoot(rootFolder) {
+  let root = String(rootFolder || '/Samsung/WFM/Attendance WFM').trim();
+  root = root
+    .replace(/\/+$/, '')
+    .replace(/\/\d{4}\/\d{1,2}\s+[A-Za-z]{3,9}$/i, '')
+    .replace(/\/\d{4}$/i, '');
+  return root || '/';
+}
+
+function monthFolderCandidates(rootFolder, year, month) {
+  const root = attendanceRoot(rootFolder);
+  const mm = String(month).padStart(2, '0');
+  const mon = MONTH_NAMES[month - 1];
+  return [...new Set([
+    `${root}/${year}/${mm} ${mon}`,
+    `${root}/${year}/${month} ${mon}`,
+    `${root}/${year}/${mon}`,
+    `${root}/${year}/${mm}-${mon}`,
+    `${root}/${year}/${mon} ${year}`
+  ])];
+}
+
+function folderMatchesMonth(folderPath, month) {
+  const normalized = String(folderPath || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  const mm = String(month).padStart(2, '0');
+  const mon = MONTH_NAMES[month - 1].toLowerCase();
+  return normalized.includes(`${mm} ${mon}`)
+    || normalized.includes(`${month} ${mon}`)
+    || new RegExp(`/${mm}(?:/|$)`).test(normalized);
+}
+
+function emptyTrendRow() {
+  return {
+    agents: 0,
+    exceptions: 0,
+    lateIn: 0,
+    earlyOut: 0,
+    overtime: 0,
+    staffedVariance: 0,
+    lateBreaks: 0,
+    outage: 0,
+    approvedExceptions: 0,
+    pendingReview: 0
+  };
+}
+
+function mergeTrendRow(total, row) {
+  if (!row) return total;
+  total.agents = Math.max(total.agents, Number(row.agents || 0));
+  for (const key of ['exceptions', 'lateIn', 'earlyOut', 'overtime', 'staffedVariance', 'lateBreaks', 'outage', 'approvedExceptions', 'pendingReview']) {
+    total[key] += Number(row[key] || 0);
+  }
+  return total;
+}
+
+async function collectMonthFiles({ siteUrl, rootFolder, year, month, filePattern, token, yearScanCache }) {
+  for (const candidate of monthFolderCandidates(rootFolder, year, month)) {
+    try {
+      const listing = await listAllMatchingSharePointFiles({
+        siteUrl,
+        folderPath: candidate,
+        filePattern,
+        graphToken: token,
+        maxFiles: 45
+      });
+      if (listing.files.length) return listing.files;
+    } catch (error) { /* try the next naming convention */ }
+  }
+
+  // Fall back to a recursive scan of the year folder, then filter by the month
+  // in each file's folder path. This catches month folders with custom names.
+  const yearRoot = `${attendanceRoot(rootFolder)}/${year}`;
+  if (!yearScanCache[yearRoot]) {
+    try {
+      yearScanCache[yearRoot] = await listAllMatchingSharePointFiles({
+        siteUrl,
+        folderPath: yearRoot,
+        filePattern,
+        graphToken: token,
+        maxFiles: 400
+      });
+    } catch (error) {
+      yearScanCache[yearRoot] = { files: [] };
+    }
+  }
+  return (yearScanCache[yearRoot].files || []).filter((file) => folderMatchesMonth(file.folderPath, month));
 }
 
 function pickLobRow(analysis, lob) {
@@ -1062,41 +1348,108 @@ function pickLobRow(analysis, lob) {
 
 app.post('/api/trends', async (req, res) => {
   try {
-    const { lob = '', month = '', range = 6, uploadId, records: bodyRecords } = req.body || {};
-    const months = monthSequence(month, range);
+    const { lob = '', month = '', range = 6, year = '' } = req.body || {};
+    const endMonth = month || (year ? `${year}-12` : '');
+    const months = monthSequence(endMonth, range);
     const sp = await loadSharePointState();
     const token = String(process.env.MS_GRAPH_TOKEN || sp.config?.graphToken || '').trim();
     const siteUrl = sp.config?.siteUrl || 'https://sitel.sharepoint.com/sites/RomaniaWFME';
-    const rootFolder = sp.config?.folderPath || '/Samsung/WFM/Attendance WFM/2026/12 Dec';
+    const rootFolder = attendanceRoot(sp.config?.folderPath || '/Samsung/WFM/Attendance WFM');
     const filePattern = sp.config?.filePattern || 'Samsung Attendance *.xlsm';
 
     if (token) {
       const series = [];
       const errors = [];
+      const warnings = [];
+      const yearScanCache = {};
+      const cache = await loadTrendsCache();
+      const cacheTtl = 10 * 60 * 1000;
+      let sourceFiles = 0;
+      let cachedMonths = 0;
+
       for (const item of months) {
+        const cacheKey = `${siteUrl}|${rootFolder}|${lob}|${item.key}|${filePattern}`;
+        const cached = cache[cacheKey];
+        if (cached && Date.now() - Number(cached.at || 0) < cacheTtl && cached.row) {
+          series.push({ ...item, ...cached.row, files: cached.files || 0, fileNames: cached.fileNames || [], source: 'sharepoint', cached: true });
+          sourceFiles += Number(cached.files || 0);
+          cachedMonths += 1;
+          continue;
+        }
+
         try {
-          const folderPath = monthFolderPath(rootFolder, item.year, item.month);
-          const downloaded = await downloadLatestSharePointFile({
+          const files = await collectMonthFiles({
             siteUrl,
-            folderPath,
+            rootFolder,
+            year: item.year,
+            month: item.month,
             filePattern,
-            graphToken: token
+            token,
+            yearScanCache
           });
-          const parsed = parseWorkbook(downloaded.buffer);
-          const analysis = analyzeAttendance(parsed.records, [], []);
-          const row = pickLobRow(analysis, lob);
+
+          if (!files.length) {
+            series.push({ ...item, ...emptyTrendRow(), files: 0, source: 'sharepoint', missing: true });
+            errors.push(`${item.label}: no attendance files found`);
+            continue;
+          }
+
+          const total = emptyTrendRow();
+          const fileNames = [];
+          let readable = 0;
+          for (const file of files) {
+            try {
+              const buffer = await downloadSharePointFile({ siteUrl, latest: file, graphToken: token });
+              const parsed = parseWorkbook(buffer);
+              const analysis = analyzeAttendance(parsed.records, [], []);
+              mergeTrendRow(total, pickLobRow(analysis, lob));
+              fileNames.push(file.name);
+              readable += 1;
+            } catch (error) {
+              warnings.push(`${item.label} · ${file.name}: ${error.message}`);
+            }
+          }
+
+          if (!readable) {
+            series.push({ ...item, ...emptyTrendRow(), files: 0, source: 'sharepoint', missing: true });
+            errors.push(`${item.label}: files were found but none could be read`);
+            continue;
+          }
+
           series.push({
             ...item,
-            ...(row || { agents: 0, exceptions: 0, lateIn: 0, earlyOut: 0, overtime: 0, staffedVariance: 0, lateBreaks: 0, outage: 0 }),
-            file: downloaded.fileName,
+            ...total,
+            files: readable,
+            fileNames: fileNames.slice(0, 20),
             source: 'sharepoint'
           });
+          sourceFiles += readable;
+          cache[cacheKey] = {
+            at: Date.now(),
+            row: total,
+            files: readable,
+            fileNames: fileNames.slice(0, 20)
+          };
         } catch (error) {
+          series.push({ ...item, ...emptyTrendRow(), files: 0, source: 'sharepoint', missing: true });
           errors.push(`${item.label}: ${error.message}`);
         }
       }
-      if (series.length) {
-        return res.json({ ok: true, source: 'sharepoint', lob, months: series, warning: errors.length ? `${errors.length} month(s) could not be loaded.` : '' });
+
+      await saveTrendsCache(cache).catch(() => {});
+      const loadedMonths = series.filter((item) => !item.missing).length;
+      if (loadedMonths) {
+        const bits = [`${loadedMonths} month(s)`, `${sourceFiles} attendance file(s)`];
+        if (cachedMonths) bits.push(`${cachedMonths} cached`);
+        if (warnings.length) bits.push(`${warnings.length} file warning(s)`);
+        return res.json({
+          ok: true,
+          source: 'sharepoint',
+          lob,
+          months: series,
+          warning: errors.length ? `${errors.length} month(s) have no readable attendance data. ${bits.join(' · ')}.` : `Loaded ${bits.join(' · ')}.`,
+          coverage: { loadedMonths, requestedMonths: months.length, sourceFiles, cachedMonths, errors: errors.slice(0, 12) }
+        });
       }
       // Fall through to the current workbook when SharePoint has no readable data.
     }
@@ -1123,8 +1476,10 @@ app.post('/api/trends', async (req, res) => {
       lob,
       months: [{
         ...current,
-        ...(row || { agents: 0, exceptions: 0, lateIn: 0, earlyOut: 0, overtime: 0, staffedVariance: 0, lateBreaks: 0, outage: 0 }),
+        ...(row || emptyTrendRow()),
         file: session.fileName || 'Current workbook',
+        files: 1,
+        fileNames: [session.fileName || 'Current workbook'],
         source: 'workbook'
       }],
       warning: token

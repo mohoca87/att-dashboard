@@ -11,7 +11,7 @@ const state = {
   tls: [],
   selectedTls: [],
   analysis: null,
-  activeTab: 'all',
+  activeTab: 'pending',
   viewMode: 'table',
   page: 1,
   pageSize: 10,
@@ -28,7 +28,12 @@ const state = {
   quickSearch: '',
   groupByAgent: false,
   copyFormat: 'text',
-  currentFileKey: null
+  currentFileKey: null,
+  latestRevision: null,
+  serverNotifications: [],
+  seenNotificationIds: new Set(),
+  notificationTimer: null,
+  workbookTimer: null
 };
 
 function $(selector) { return document.querySelector(selector); }
@@ -110,6 +115,79 @@ function pushApprovalNotification({ title, body, status = 'info' }) {
     bellCount.textContent = String(current + 1);
     bellCount.classList.remove('hidden');
   }
+}
+
+function notificationRole() {
+  return String(state.currentUser?.role || 'WFM').toUpperCase() === 'TL' ? 'TL' : 'WFM';
+}
+
+function notificationUser() {
+  return state.currentUser?.displayName || state.currentUser?.username || 'Admin';
+}
+
+function renderServerNotifications() {
+  const container = $('#server-notifications');
+  if (!container) return;
+  const list = state.serverNotifications || [];
+  if (!list.length) {
+    container.innerHTML = '<div class="activity-item"><span class="muted">No team notifications yet.</span></div>';
+    return;
+  }
+  container.innerHTML = list.map((notification) => `
+    <div class="activity-item notif-server-item ${notification.read ? '' : 'unread'}" data-id="${escapeHtml(notification.id)}">
+      <span class="notif-type-dot ${escapeHtml(notification.type || 'info')}"></span>
+      <div style="flex:1;min-width:0;">
+        <div style="font-weight:600;">${escapeHtml(notification.title)}</div>
+        <div class="muted" style="font-size:11px;">${escapeHtml(notification.body)}</div>
+      </div>
+      <span class="muted" style="font-size:10.5px;white-space:nowrap;">${notification.at ? new Date(notification.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</span>
+    </div>`).join('');
+}
+
+function updateBellCount() {
+  const bell = $('#warnings-count');
+  if (!bell) return;
+  const unread = (state.serverNotifications || []).filter((notification) => !notification.read).length;
+  bell.textContent = String(unread);
+  bell.classList.toggle('hidden', unread === 0);
+  bell.dataset.count = String(unread);
+}
+
+async function loadServerNotifications({ quiet = true } = {}) {
+  try {
+    const data = await apiFetch(`/api/notifications?role=${encodeURIComponent(notificationRole())}&user=${encodeURIComponent(notificationUser())}&limit=60`);
+    const notifications = Array.isArray(data.notifications) ? data.notifications : [];
+    if (!quiet) {
+      for (const notification of notifications) {
+        if (notification.read || state.seenNotificationIds.has(notification.id)) continue;
+        state.seenNotificationIds.add(notification.id);
+        if (window.Enterprise) window.Enterprise.toast(notification.title, notification.type === 'report_uploaded' ? 'success' : 'info');
+      }
+    } else {
+      notifications.forEach((notification) => state.seenNotificationIds.add(notification.id));
+    }
+    state.serverNotifications = notifications;
+    renderServerNotifications();
+    updateBellCount();
+  } catch (error) { /* keep the last known list */ }
+}
+
+async function markServerNotificationsRead() {
+  const unreadIds = (state.serverNotifications || []).filter((notification) => !notification.read).map((notification) => notification.id);
+  if (!unreadIds.length) return;
+  state.serverNotifications = state.serverNotifications.map((notification) => ({ ...notification, read: true }));
+  renderServerNotifications();
+  updateBellCount();
+  await apiFetch('/api/notifications/read', {
+    method: 'POST',
+    body: JSON.stringify({ ids: unreadIds, user: notificationUser() })
+  }).catch(() => {});
+}
+
+function startServerNotificationPolling() {
+  if (state.notificationTimer) clearInterval(state.notificationTimer);
+  loadServerNotifications({ quiet: true });
+  state.notificationTimer = setInterval(() => loadServerNotifications({ quiet: false }), 12000);
 }
 
 function updateNotifReadUI(warningsCount = null) {  const isRead = localStorage.getItem('sei-notif-read') === 'true';
@@ -318,8 +396,9 @@ function renderSummary() {
   const summary = state.analysis?.summary;
   const totalAgents = summary?.totalAgents ?? 0;
   const affected = summary?.affectedAgents ?? 0;
-  const approved = summary?.counts?.approvedExceptions ?? 0;
-  const pending = summary?.counts?.pendingReview ?? 0;
+  const approved = state.analysis?.approvedExceptions?.length ?? 0;
+  const pending = state.analysis?.pendingReview?.length ?? 0;
+  const rejected = state.analysis?.notApprovedExceptions?.length ?? 0;
   const totalFindings = summary?.counts?.totalFindings ?? 0;
 
   $('#totalAgents').textContent = totalAgents;
@@ -346,6 +425,7 @@ function renderSummary() {
   if ($('#tab-count-all')) $('#tab-count-all').textContent = totalFindings;
   if ($('#tab-count-pending')) $('#tab-count-pending').textContent = pending;
   if ($('#tab-count-approved')) $('#tab-count-approved').textContent = approved;
+  if ($('#tab-count-rejected')) $('#tab-count-rejected').textContent = rejected;
 
   if ($('#overview-subtitle') && state.fileName) {
     const lobCount = (summary?.byLob || []).length;
@@ -419,7 +499,10 @@ function approvalStageBadge(finding) {
   }
   if (finding.approvalStage === 'final') {
     const rejected = finding.wfmDecision === 'reject';
-    return `<span class="badge bg-${rejected ? 'red' : 'green'}">WFM ${rejected ? 'rejected' : 'approved'}</span>`;
+    return `<span class="badge bg-${rejected ? 'red' : 'green'}">WFM ${rejected ? 'not approved' : 'approved'}</span>`;
+  }
+  if (finding.approvalStage === 'tl_pending') {
+    return '<span class="badge bg-gray">Awaiting TL</span>';
   }
   return '';
 }
@@ -537,9 +620,10 @@ const SEVERITY_RANK = { high: 0, medium: 1, info: 2 };
 function getCurrentFindings() {
   if (!state.analysis) return [];
   let findings = [];
-  if (state.activeTab === 'approved') findings = state.analysis.approvedExceptions;
-  else if (state.activeTab === 'pending') findings = state.analysis.pendingReview;
-  else if (state.activeTab === 'all') findings = state.analysis.findings;
+  if (state.activeTab === 'approved') findings = state.analysis.approvedExceptions || [];
+  else if (state.activeTab === 'rejected') findings = state.analysis.notApprovedExceptions || [];
+  else if (state.activeTab === 'pending') findings = state.analysis.pendingReview || [];
+  else if (state.activeTab === 'all') findings = state.analysis.findings || [];
 
   let filtered = filterFindingsByCategory(findings).filter(f => !state.dismissedCardIds.has(f.id));
 
@@ -915,6 +999,7 @@ async function uploadWorkbook() {
 
     state.uploadId = data.uploadId;
     state.fileName = data.fileName || '';
+    state.latestRevision = data.revision || `${data.fileName || ''}::${data.reportDate || ''}::${(data.records || []).length}`;
     state.records = data.records || [];
     state.lobs = data.lobs || [];
     state.tls = data.tls || [];
@@ -982,7 +1067,7 @@ async function analyzeWorkbook() {
     updatePersonalizedHeader();
     renderSummary();
     renderCategoryFilters();
-    if (['approved', 'pending', 'all'].includes(state.activeTab)) renderCards();
+    if (['approved', 'pending', 'rejected', 'all'].includes(state.activeTab)) renderCards();
     const urgent = (state.analysis?.findings || []).find(isUrgentFinding);
     renderSpotlight(urgent);
     if (window.Enterprise) {
@@ -1010,18 +1095,23 @@ async function loadApprovals() {
 function applyApprovalsToAnalysis() {
   if (!state.analysis?.findings) return;
   for (const f of state.analysis.findings) {
-    const ov = state.approvals[findingKey(f)];
-    if (ov) {
-      f.approved = Boolean(ov.approved);
-      f.approvalStatus = ov.approvalStatus || (ov.approved ? 'Yes' : 'No');
-      f.approvalStage = ov.stage || (ov.approved ? 'final' : 'wfm_pending');
-      f.tlDecision = ov.tlDecision || '';
-      f.wfmDecision = ov.wfmDecision || '';
-      f.requiresApproval = true;
-    }
+    if (!f.requiresApproval) continue;
+    const ov = state.approvals[findingKey(f)] || null;
+    const final = ov?.stage === 'final';
+    f.approved = Boolean(final && ov?.approved);
+    f.approvalStage = final ? 'final' : (ov?.stage || 'tl_pending');
+    f.approvalStatus = final
+      ? (ov?.approved ? 'Yes' : 'No')
+      : (ov?.stage === 'wfm_pending' ? 'Pending WFM' : 'Pending TL');
+    f.tlDecision = ov?.tlDecision || '';
+    f.wfmDecision = ov?.wfmDecision || '';
+    f.tlBy = ov?.tlBy || '';
+    f.wfmBy = ov?.wfmBy || '';
   }
-  state.analysis.approvedExceptions = state.analysis.findings.filter(f => f.requiresApproval && f.approved);
-  state.analysis.pendingReview = state.analysis.findings.filter(f => f.requiresApproval && !f.approved);
+  const approvalFindings = state.analysis.findings.filter(f => f.requiresApproval);
+  state.analysis.approvedExceptions = approvalFindings.filter(f => f.approvalStage === 'final' && f.approved);
+  state.analysis.notApprovedExceptions = approvalFindings.filter(f => f.approvalStage === 'final' && !f.approved);
+  state.analysis.pendingReview = approvalFindings.filter(f => f.approvalStage !== 'final');
   if (state.analysis.summary?.counts) {
     state.analysis.summary.counts.approvedExceptions = state.analysis.approvedExceptions.length;
     state.analysis.summary.counts.pendingReview = state.analysis.pendingReview.length;
@@ -1210,8 +1300,8 @@ function initTabs() {
     button.addEventListener('click', () => {
       state.activeTab = button.dataset.tab;
       buttons.forEach(item => item.classList.toggle('active', item === button));
-      $('#panel-analysis').classList.toggle('hidden', !['approved', 'pending', 'all'].includes(state.activeTab));
-      if (['approved', 'pending', 'all'].includes(state.activeTab)) renderCards();
+      $('#panel-analysis').classList.toggle('hidden', !['approved', 'pending', 'rejected', 'all'].includes(state.activeTab));
+      if (['approved', 'pending', 'rejected', 'all'].includes(state.activeTab)) renderCards();
     });
   });
 }
@@ -1268,6 +1358,9 @@ function initEvents() {
   renderApprovalNotifications();
   $('#warnings-bell-btn')?.addEventListener('click', () => {
     updateNotifReadUI();
+    loadServerNotifications({ quiet: true }).then(() => {
+      setTimeout(markServerNotificationsRead, 600);
+    });
     $('#notifications-modal')?.classList.remove('hidden');
   });
   $('#notif-modal-close')?.addEventListener('click', () => $('#notifications-modal')?.classList.add('hidden'));
@@ -1275,6 +1368,7 @@ function initEvents() {
     const next = localStorage.getItem('sei-notif-read') !== 'true';
     localStorage.setItem('sei-notif-read', String(next));
     updateNotifReadUI();
+    if (next) markServerNotificationsRead();
   });
 
   $('#sidebar-lob-dropdown-btn')?.addEventListener('click', (e) => {
@@ -1340,16 +1434,9 @@ function initEvents() {
         switchMainView('messages');
         return;
       }
-      if (target === 'findings') {
-        if ($('#findings-breadcrumb')) $('#findings-breadcrumb').textContent = 'Findings';
-        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Attendance Findings';
-        switchMainView('findings');
-        document.querySelector('.tab-btn[data-tab="all"]')?.click();
-        return;
-      }
       if (target === 'approvals') {
         if ($('#findings-breadcrumb')) $('#findings-breadcrumb').textContent = 'Approvals';
-        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Approvals Queue';
+        if ($('#findings-page-title')) $('#findings-page-title').textContent = 'Approval Centre';
         switchMainView('findings');
         document.querySelector('.tab-btn[data-tab="pending"]')?.click();
         renderApprovalRoleBanner();
@@ -2150,12 +2237,17 @@ async function loadAccessStore() {
   } catch (e) { /* ignore */ }
 }
 
-async function loadLatestWorkbook() {
+async function loadLatestWorkbook({ force = false, notify = false } = {}) {
   try {
     const res = await fetch('/api/latest');
     if (!res.ok) return;
     const data = await res.json();
     if (!data.available || !Array.isArray(data.records) || !data.records.length) return;
+
+    const latestKey = data.revision || `${data.fileName || ''}::${data.reportDate || ''}::${data.records.length}`;
+    if (!force && state.latestRevision === latestKey) return;
+    const isNewReport = Boolean(state.latestRevision && state.latestRevision !== latestKey);
+    state.latestRevision = latestKey;
 
     state.uploadId = data.uploadId || 'latest';
     state.fileName = data.fileName || '';
@@ -2174,7 +2266,29 @@ async function loadLatestWorkbook() {
     renderTeamsDirectories();
     logActivity(`Loaded saved workbook: ${state.fileName}`);
     await analyzeWorkbook();
+    if (notify && isNewReport && window.Enterprise) {
+      window.Enterprise.toast(`New attendance report loaded: ${state.fileName}`, 'success');
+    }
   } catch (e) { /* ignore */ }
+}
+
+async function checkForNewWorkbook() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch('/api/latest/meta');
+    if (!res.ok) return;
+    const meta = await res.json();
+    if (!meta.available) return;
+    const key = meta.revision || `${meta.fileName || ''}::${meta.reportDate || ''}::${meta.records || 0}`;
+    if (key && state.latestRevision && key !== state.latestRevision) {
+      await loadLatestWorkbook({ force: true, notify: true });
+    }
+  } catch (error) { /* keep the loaded report */ }
+}
+
+function startWorkbookWatcher() {
+  if (state.workbookTimer) clearInterval(state.workbookTimer);
+  state.workbookTimer = setInterval(checkForNewWorkbook, 8000);
 }
 
 function saveAccessStore() {
@@ -2201,8 +2315,12 @@ function applyUserPermissions(user) {
     $('#tl-logout-btn')?.classList.add('hidden');
     updatePersonalizedHeader();
     if (window.Enterprise) window.Enterprise.setBreakdownMode?.('lob');
+    setTimeout(() => loadServerNotifications({ quiet: true }), 0);
     return;
   }
+
+  // The test alert is an admin-only tool; remove it after a TL signs in.
+  $('#msg-test-alert')?.remove();
 
   const p = user.permissions || {};
   $('#nav-access-btn')?.classList.add('hidden');
@@ -2253,6 +2371,7 @@ function applyUserPermissions(user) {
     state.selectedLobs = [user.assignedLob];
     $('#lob-list')?.closest('div')?.classList.add('hidden');
   }
+  setTimeout(() => loadServerNotifications({ quiet: true }), 0);
 }
 
 function renderAccessUsersList() {
@@ -2788,34 +2907,82 @@ function getAgentEmail(agentName) {
   return foundKey ? state.rosterEmails[foundKey] : '';
 }
 
+function applyRosterCache(roster, count = 0) {
+  if (!roster || typeof roster !== 'object') return;
+  state.rosterEmails = roster;
+  const size = count || Object.keys(roster).length;
+  if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${size} emails`;
+  if ($('#int-roster-count')) $('#int-roster-count').textContent = `${size} emails`;
+}
+
+function readRosterLocalCache() {
+  try {
+    const cached = JSON.parse(localStorage.getItem('samsung-roster-cache') || 'null');
+    if (cached?.roster && typeof cached.roster === 'object') {
+      applyRosterCache(cached.roster, cached.count || 0);
+      return cached;
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function saveRosterLocalCache(roster, source = 'SharePoint') {
+  try {
+    localStorage.setItem('samsung-roster-cache', JSON.stringify({
+      at: new Date().toISOString(),
+      count: Object.keys(roster || {}).length,
+      source,
+      roster
+    }));
+    localStorage.setItem('samsung-roster-last-sync', JSON.stringify({
+      at: new Date().toISOString(),
+      count: Object.keys(roster || {}).length,
+      source
+    }));
+  } catch (e) { /* storage may be full */ }
+}
+
 async function loadRosterEmails() {
+  readRosterLocalCache();
   try {
     const res = await fetch('/api/sharepoint/roster');
     if (res.ok) {
       const data = await res.json();
-      if (data.roster && typeof data.roster === 'object') {
-        state.rosterEmails = data.roster;
-        if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${Object.keys(state.rosterEmails).length} emails`;
+      if (data.roster && typeof data.roster === 'object' && Object.keys(data.roster).length) {
+        applyRosterCache(data.roster, data.count || 0);
+        saveRosterLocalCache(data.roster, data.source || 'cache');
       }
     }
-  } catch (e) { /* ignore */ }
+  } catch (e) { /* cached roster remains available */ }
 }
 
 async function autoSyncRosterEmails() {
+  const cached = readRosterLocalCache();
+  const lastSync = cached?.at ? new Date(cached.at).getTime() : 0;
+  if (cached && Date.now() - lastSync < 30 * 60 * 1000) {
+    if (window.Enterprise) window.Enterprise.updateRosterStatus({ ok: true, count: cached.count || 0, source: cached.source || 'cache' });
+    return;
+  }
   try {
     const res = await apiFetch('/api/sharepoint/roster', {
       method: 'POST',
       body: JSON.stringify({ auto: true, listName: 'Samsung Agents Roster' })
     });
-    if (res.roster) {
-      state.rosterEmails = res.roster;
-      if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${res.count || 0} emails`;
-      localStorage.setItem('samsung-roster-last-sync', JSON.stringify({
-        at: new Date().toISOString(),
-        count: res.count || 0,
-        source: res.source || 'SharePoint'
-      }));
+    if (res.roster && Object.keys(res.roster).length) {
+      applyRosterCache(res.roster, res.count || 0);
+      saveRosterLocalCache(res.roster, res.source || 'SharePoint');
       if (window.Enterprise) window.Enterprise.updateRosterStatus({ ok: true, count: res.count || 0, source: res.source || 'SharePoint' });
+    } else if (cached) {
+      // An empty server cache must not wipe the roster saved on this device.
+      applyRosterCache(cached.roster, cached.count || 0);
+      if (window.Enterprise) {
+        window.Enterprise.updateRosterStatus({
+          ok: true,
+          count: cached.count || 0,
+          source: cached.source || 'cache',
+          message: res.warning || ''
+        });
+      }
     }
   } catch (error) {
     if (window.Enterprise) window.Enterprise.updateRosterStatus({ ok: false, message: error.message });
@@ -3057,7 +3224,8 @@ function initFeedbackCentre() {
         })
       });
       state.rosterEmails = res.roster || {};
-      if ($('#fc-roster-badge')) $('#fc-roster-badge').textContent = `Roster: ${res.count || 0} emails`;
+      applyRosterCache(res.roster || {}, res.count || 0);
+      saveRosterLocalCache(res.roster || {}, res.source || 'SharePoint');
       renderFeedbackRecipients();
       if (statusEl) statusEl.textContent = `✓ Synced ${res.count || 0} agent emails from SharePoint Roster.`;
     } catch (err) {
@@ -3323,4 +3491,9 @@ document.addEventListener('DOMContentLoaded', () => {
   renderSummary();
   renderCategoryFilters();
   renderCards();
+  startServerNotificationPolling();
+  startWorkbookWatcher();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkForNewWorkbook();
+  });
 });
