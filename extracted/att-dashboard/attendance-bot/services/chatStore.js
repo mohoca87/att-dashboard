@@ -2,8 +2,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { randomUUID } = require('crypto');
+const { DATA_DIR } = require('./dataDir');
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const STORE_FILE = path.join(DATA_DIR, 'chat.json');
 const LEGACY_FILE = path.join(os.tmpdir(), 'samsung-wfm-chat.json');
 

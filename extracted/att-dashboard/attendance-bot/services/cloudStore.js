@@ -1,11 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const { requestJson } = require('./httpClient');
+const { DATA_DIR } = require('./dataDir');
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const LEGACY_DIR = process.env.LEGACY_DATA_DIR || '/tmp';
-
-fs.mkdirSync(DATA_DIR, { recursive: true });
 
 let memoryUsers = null;
 let memoryUpload = null;
